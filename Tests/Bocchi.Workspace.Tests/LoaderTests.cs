@@ -272,6 +272,18 @@ public sealed class LoaderTests
         result.Errors.Should().Contain(e => e.Code == "PAGE_INVALID_LINK" && e.Message.Contains("危险协议", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("category: web-apps\n", "web-apps")]
+    [InlineData("", null)]
+    public void WorkLoader_ReadsOptionalCategory(string categoryField, string? expected)
+    {
+        var raw = $"---\ntitle: Piece\nstatus: Published\n{categoryField}---\nBody.";
+        var result = new WorkLoader(Markdown).Load(Loc("works/2025/piece/index.md"), "2025", "piece", raw);
+
+        result.Errors.Should().BeEmpty();
+        result.Document!.Frontmatter.Category.Should().Be(expected);
+    }
+
     [Fact]
     public void WorkLoader_RejectsDataSchemeLinks()
     {

@@ -1,12 +1,12 @@
 <section class="prose listing-hero">
-  <div class="caption" style="margin-bottom:16px;">{{ hero.number }} — <span{% if hero.titleKey %} data-bocchi-i18n="{{ hero.titleKey }}"{% endif %}>{{ hero.title }}</span> · {{ itemCount }}</div>
+  <div class="caption" style="margin-bottom:16px;">04 — <span{% if hero.titleKey %} data-bocchi-i18n="{{ hero.titleKey }}"{% endif %}>{{ hero.title }}</span> · {{ itemCount }}</div>
   <h1 class="display listing-display"{% if hero.titleKey %} data-bocchi-i18n="{{ hero.titleKey }}"{% endif %}>{{ hero.title }}</h1>
-  <p class="lead"{% if hero.descriptionKey %} data-bocchi-i18n="{{ hero.descriptionKey }}"{% endif %}>{{ hero.description }}</p>
+  <p class="lead"{% if hero.description == empty %} data-bocchi-i18n="theme.bocchi-mono.notesDescription"{% endif %}>{% if hero.description == empty %}{{ 'theme.bocchi-mono.notesDescription' | t }}{% else %}{{ hero.description }}{% endif %}</p>
 </section>
 
 <section class="prose listing-toolbar">
   <div class="filter-row">
-    <a href="/notes/"{% if isAllNotes %} class="active"{% endif %}><span data-bocchi-i18n="theme.bocchi-mono.all">{{ text.all }}</span></a>
+    <a href="/notes/"{% if isAllNotes %} class="active"{% endif %}><span data-bocchi-i18n="theme.bocchi-mono.all">{{ 'theme.bocchi-mono.all' | t }}</span></a>
     {% for item in years %}<a href="{{ item.url }}"{% if item.current %} class="active"{% endif %}>{{ item.year }}</a>{% endfor %}
   </div>
 </section>
@@ -24,6 +24,6 @@
     {% endfor %}
   </div>
   {% else %}
-  <div class="empty" data-bocchi-i18n="{{ emptyTextKey }}">{{ emptyText }}</div>
+  <div class="empty" data-bocchi-i18n="theme.bocchi-mono.emptyList">{{ 'theme.bocchi-mono.emptyList' | t }}</div>
   {% endif %}
 </section>

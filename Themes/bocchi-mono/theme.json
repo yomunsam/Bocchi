@@ -1,7 +1,7 @@
 {
   "id": "bocchi-mono",
   "name": "Bocchi Mono",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "contractVersion": "1.0",
   "inputDir": "../../cache/theme-input",
   "outputDir": "build",
@@ -287,7 +287,7 @@
           "en-US": "No matches.",
           "zh-CN": "没有结果。",
           "zh-TW": "沒有結果。",
-          "ja-JP": "該当つかりません。"
+          "ja-JP": "該当が見つかりません。"
         }
       }
     ]

@@ -161,7 +161,7 @@ internal sealed class FluidStaticTextResolver
     /// <summary>解析 Theme 配置文案的浏览器端值；精确命中即使为空也保留，缺失语言才走主要语言和可用语言回退。</summary>
     private string ResolveExtraTextValue(IReadOnlyDictionary<string, string> values, string language)
     {
-        foreach (var fallback in new[] { language, PrimaryLanguage, CurrentLanguage, _themeDefaultLanguage, "en-US" })
+        foreach (var fallback in new[] { language, PrimaryLanguage }.Concat(EnabledLanguages.Select(item => item.Code)))
         {
             if (!string.IsNullOrWhiteSpace(fallback) && values.TryGetValue(fallback, out var value))
             {

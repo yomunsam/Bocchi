@@ -139,14 +139,15 @@
                 @* ── Config 字段 ── *@
                 @if (activeConfigGroup is not null)
                 {
+                    var visibleFields = activeConfigGroup.Fields.Where(IsFieldVisible).ToList();
                     <section class="bocchi-panel bocchi-theme-editor-panel" aria-labelledby="theme-config-heading">
                         <div class="bocchi-theme-panel-heading">
                             <h2 id="theme-config-heading">@activeConfigGroup.Title</h2>
-                            <span>@string.Format(CultureInfo.CurrentCulture, I18n["themeCustomization.config.activeGroupCountFormat"], activeConfigGroup.Fields.Count)</span>
+                            <span>@string.Format(CultureInfo.CurrentCulture, I18n["themeCustomization.config.activeGroupCountFormat"], visibleFields.Count)</span>
                         </div>
 
                         <div class="bocchi-theme-field-list">
-                            @foreach (var field in activeConfigGroup.Fields)
+                            @foreach (var field in visibleFields)
                             {
                                 @if (field.Type == ThemeConfigFieldType.Group)
                                 {
@@ -160,7 +161,7 @@
                                 }
                                 else
                                 {
-                                    <section class="bocchi-theme-field" aria-labelledby="@FieldLabelId(field)">
+                                    <section @key="field.Key" class="bocchi-theme-field" aria-labelledby="@FieldLabelId(field)">
                                         <div class="bocchi-theme-field__label">
                                             <strong id="@FieldLabelId(field)">@field.Title</strong>
                                             <span class="bocchi-tooltip" tabindex="0" data-bocchi-tooltip="@field.Key" data-bocchi-tooltip-placement="bottom">

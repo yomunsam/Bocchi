@@ -129,6 +129,7 @@ public sealed partial class ThemeSettingsService
         var currentValue = savedValue ?? defaultValue;
         return new ThemeConfigFieldView
         {
+            CurrentValue = currentValue?.Deserialize<JsonElement>(),
             Key = key.Trim(),
             Type = type,
             Title = Text(title.Trim())!,
@@ -136,6 +137,7 @@ public sealed partial class ThemeSettingsService
             TextFormat = NormalizeTextFormat(type, ReadString(field["textFormat"])),
             Placeholder = TrimOrNull(Text(ReadString(field["placeholder"]))),
             HelpText = TrimOrNull(Text(ReadString(field["helpText"]))),
+            VisibleWhen = ReadVisibilityRule(field["visibleWhen"]),
             Required = ReadBool(field["required"]),
             Options = ReadOptions(field["options"]),
             TextValue = JsonNodeToText(currentValue),
@@ -149,6 +151,20 @@ public sealed partial class ThemeSettingsService
                 ? null
                 : TrimOrNull(JsonNodeToText(defaultValue)),
         };
+    }
+
+    /// <summary>诊断由主题解析器提供，定制表单对无效条件按无条件字段处理。</summary>
+    private static ThemeConfigVisibilityRule? ReadVisibilityRule(JsonNode? node)
+    {
+        try
+        {
+            var rule = node?.Deserialize<ThemeConfigVisibilityRule>(JsonOptions);
+            return rule?.IsValid() == true ? rule : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static void ApplySubmittedFieldValue(

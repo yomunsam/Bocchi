@@ -58,34 +58,44 @@ public static class SitemapXmlGenerator
                 writer.WriteEndElement();
             }
 
-            // 首页（约定 / 对应 pages/index 或站点根）
-            WriteUrl("/", null);
+            // 自定义首页由 Page 条目携带 lastmod 和语言链接。
+            if (!graph.Pages.Any(page => page.SiteRelativeUrl == "/"))
+            {
+                WriteUrl("/", null);
+            }
+            WriteUrl("/posts/", null);
+            WriteUrl("/works/", null);
+            WriteUrl("/notes/", null);
+            WriteUrl(SiteUrlResolver.FriendsUrl, null);
 
             foreach (var page in graph.Pages)
             {
-                WriteUrl(page.SiteRelativeUrl, sourceMtimeProvider($"pages/{page.Slug}"), page.Localization.Alternates);
+                var mtime = sourceMtimeProvider(page.SourceRelativePath ?? $"pages/{page.Slug}");
+                WriteUrl(page.SiteRelativeUrl, mtime, page.Localization.Alternates);
             }
 
             foreach (var post in graph.Posts)
             {
-                var mtime = post.UpdatedAt ?? post.PublishedAt ?? sourceMtimeProvider($"posts/{post.Year}/{post.Slug}");
+                var mtime = post.UpdatedAt ?? sourceMtimeProvider(post.SourceRelativePath ?? $"posts/{post.Year}/{post.Slug}")
+                    ?? post.PublishedAt;
                 WriteUrl(post.SiteRelativeUrl, mtime, post.Localization.Alternates);
             }
 
-            foreach (var category in graph.PostCategories.FlattenDepthFirst())
+            foreach (var category in graph.PostCategories.FlattenDepthFirst().Concat(graph.WorkCategories.FlattenDepthFirst()))
             {
                 WriteUrl(category.SiteRelativeUrl, null);
             }
 
             foreach (var work in graph.Works)
             {
-                var mtime = sourceMtimeProvider($"works/{work.Year}/{work.Slug}");
+                var mtime = sourceMtimeProvider(work.SourceRelativePath ?? $"works/{work.Year}/{work.Slug}");
                 WriteUrl(work.SiteRelativeUrl, mtime, work.Localization.Alternates);
             }
 
             foreach (var note in graph.Notes)
             {
-                WriteUrl(note.SiteRelativeUrl, note.PublishedAt ?? sourceMtimeProvider($"notes/{note.Id}"));
+                var mtime = sourceMtimeProvider(note.SourceRelativePath ?? $"notes/{note.Id}") ?? note.PublishedAt;
+                WriteUrl(note.SiteRelativeUrl, mtime);
             }
 
             writer.WriteEndElement();

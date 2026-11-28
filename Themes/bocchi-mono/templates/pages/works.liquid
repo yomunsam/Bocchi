@@ -1,12 +1,12 @@
 <section class="content listing-hero">
-  <div class="caption" style="margin-bottom:16px;">{{ hero.number }} — <span{% if hero.titleKey %} data-bocchi-i18n="{{ hero.titleKey }}"{% endif %}>{{ hero.title }}</span> · {{ itemCount }}</div>
+  <div class="caption" style="margin-bottom:16px;">03 — <span{% if hero.titleKey %} data-bocchi-i18n="{{ hero.titleKey }}"{% endif %}>{{ hero.title }}</span> · {{ itemCount }}</div>
   <h1 class="display listing-display"{% if hero.titleKey %} data-bocchi-i18n="{{ hero.titleKey }}"{% endif %}>{{ hero.title }}</h1>
-  <p class="lead"{% if hero.descriptionKey %} data-bocchi-i18n="{{ hero.descriptionKey }}"{% endif %}>{{ hero.description }}</p>
+  <p class="lead"{% if descriptionKey %} data-bocchi-i18n="{{ descriptionKey }}"{% elsif hero.description == empty %} data-bocchi-i18n="theme.bocchi-mono.worksDescription"{% endif %}>{% if hero.description == empty %}{{ 'theme.bocchi-mono.worksDescription' | t }}{% else %}{{ hero.description }}{% endif %}</p>
 </section>
 
 <section class="content listing-toolbar">
   <div class="filter-row">
-    <a href="/works/" class="active"><span data-bocchi-i18n="theme.bocchi-mono.all">{{ text.all }}</span> <span class="muted">{{ itemCount }}</span></a>
+    <a href="/works/" class="active"><span data-bocchi-i18n="theme.bocchi-mono.all">{{ 'theme.bocchi-mono.all' | t }}</span> <span class="muted">{{ itemCount }}</span></a>
   </div>
 </section>
 
@@ -20,7 +20,7 @@
       {% if featuredWork.hasStack %}<div class="stack">{% for tag in featuredWork.stack %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}
       {% if featuredWork.hasLinks %}<div class="links">{% for link in featuredWork.links %}<a href="{{ link.url }}" class="arrow-link">{{ link.label }} <span class="arrow">→</span></a>{% endfor %}</div>{% endif %}
     </div>
-    <a class="featured-work__figure" href="{{ featuredWork.url }}">
+    <a class="featured-work__figure" data-bocchi-content-link href="{{ featuredWork.url }}">
       {% if featuredWork.hasCover %}<img src="{{ featuredWork.cover.path }}" alt="{{ featuredWork.cover.alt }}">{% else %}<span data-bocchi-content-title>{{ featuredWork.title }}</span>{% endif %}
     </a>
   </article>
@@ -42,7 +42,7 @@
   {% else %}
     {% if hasItems %}
     {% else %}
-    <div class="empty" data-bocchi-i18n="{{ emptyTextKey }}">{{ emptyText }}</div>
+    <div class="empty" data-bocchi-i18n="theme.bocchi-mono.emptyList">{{ 'theme.bocchi-mono.emptyList' | t }}</div>
     {% endif %}
   {% endif %}
 </section>

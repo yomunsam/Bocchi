@@ -37,7 +37,7 @@ public partial class ContentEditor
     /// <summary>当前 Theme 声明的 Page template 下拉选项。</summary>
     private IReadOnlyList<ThemePageTemplateOption> _pageTemplates = [];
 
-    /// <summary>Post 分类下拉选项；值保存为 frontmatter 中的 category name。</summary>
+    /// <summary>Post 分类下拉选项；值保存为 frontmatter 中的 category slug。</summary>
     private IReadOnlyList<CategoryOption> _postCategories = [];
 
     /// <summary>frontmatter YAML 编辑缓冲区；结构化字段保存时会回写到这里。</summary>
@@ -227,7 +227,7 @@ public partial class ContentEditor
     /// <summary>当前 Post category 是否已经不在类别树中。</summary>
     private bool CategoryUnavailable => IsPostFile &&
         !string.IsNullOrWhiteSpace(_category) &&
-        !_postCategories.Any(category => string.Equals(category.Name, _category, StringComparison.Ordinal));
+        !_postCategories.Any(category => string.Equals(category.Slug, _category, StringComparison.Ordinal));
 
     /// <summary>当前 frontmatter status 归一化后的枚举值。</summary>
     private ContentStatus CurrentStatus => NormalizeStatus(_status);

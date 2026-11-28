@@ -75,6 +75,9 @@ public sealed record GraphPage
 
     public required string SiteRelativeUrl { get; init; }
 
+    /// <summary>此版本对应的源文件相对 workspace 根目录的路径。</summary>
+    internal string? SourceRelativePath { get; init; }
+
     public required string BodyMarkdown { get; init; }
 
     public required string BodyHtml { get; init; }
@@ -103,7 +106,7 @@ public sealed record BuildCategoryNode
     public IReadOnlyDictionary<string, string>? LocalizedNames { get; init; }
 }
 
-/// <summary>内容图中的 Post Category 节点，已经带有稳定 URL 与文章数量。</summary>
+/// <summary>内容图中的分类节点，包含稳定 URL 和内容数量。</summary>
 public sealed record GraphPostCategory
 {
     /// <summary>类别显示名称。</summary>
@@ -115,7 +118,10 @@ public sealed record GraphPostCategory
     /// <summary>站点根相对 URL。</summary>
     public required string SiteRelativeUrl { get; init; }
 
-    /// <summary>当前类别及其子类别直接匹配到的文章数量。</summary>
+    /// <summary>分类的多语言显示名。</summary>
+    public IReadOnlyDictionary<string, string>? LocalizedNames { get; init; }
+
+    /// <summary>直接归入当前分类的内容数量。</summary>
     public required int Count { get; init; }
 
     /// <summary>下一层类别。</summary>
@@ -146,6 +152,12 @@ public sealed record GraphWork
 
     public string? Period { get; init; }
 
+    /// <summary>作品 frontmatter 中的分类值。</summary>
+    public string? Category { get; init; }
+
+    /// <summary>匹配到的分类稳定 slug。</summary>
+    public string? CategorySlug { get; init; }
+
     public MediaReference? Cover { get; init; }
 
     public IReadOnlyList<WorkLink> Links { get; init; } = [];
@@ -157,6 +169,9 @@ public sealed record GraphWork
     public bool Featured { get; init; }
 
     public required string SiteRelativeUrl { get; init; }
+
+    /// <summary>此版本对应的源文件相对 workspace 根目录的路径。</summary>
+    internal string? SourceRelativePath { get; init; }
 
     public required string BodyMarkdown { get; init; }
 
@@ -176,6 +191,9 @@ public sealed record GraphNote
 
     /// <summary>短文详情页的站点根相对 URL，使用公开稳定 id 而不是 workspace 日期目录。</summary>
     public required string SiteRelativeUrl { get; init; }
+
+    /// <summary>此版本对应的源文件相对 workspace 根目录的路径。</summary>
+    internal string? SourceRelativePath { get; init; }
 
     public ContentStatus Status { get; init; } = ContentStatus.Published;
 

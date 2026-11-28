@@ -10,24 +10,6 @@ namespace Bocchi.Theme.FluidStatic;
 /// <summary>默认静态 Theme renderer 的页面级模型、站点模型和本地化文案模型组装。</summary>
 public sealed partial class FluidStaticRenderer
 {
-    /// <summary>默认 accent，配置值不合法时使用它避免 CSS 注入。</summary>
-    private const string DefaultAccentColor = "#E85D3A";
-
-    /// <summary>文章时间 badge 默认使用 UTC offset 风格。</summary>
-    private const string TimeZoneDisplayStyleUtcOffset = "utcOffset";
-
-    /// <summary>文章时间 badge 可改用 IANA time zone 风格。</summary>
-    private const string TimeZoneDisplayStyleIana = "ianaTimeZone";
-
-    /// <summary>首页配置文案注入浏览器端 i18n JSON 时使用的虚拟 key。</summary>
-    private const string HomeHeroTitleClientKey = "theme.config.home.heroTitle";
-
-    /// <summary>首页副标题配置文案注入浏览器端 i18n JSON 时使用的虚拟 key。</summary>
-    private const string HomeHeroSubtitleClientKey = "theme.config.home.heroSubtitle";
-
-    /// <summary>首页 tag 配置文案注入浏览器端 i18n JSON 时使用的虚拟 key 前缀。</summary>
-    private const string HomeTagClientKeyPrefix = "theme.config.home.tag.";
-
     /// <summary>浏览器端语言切换需要同步的公共文案 key；Theme 私有 key 从当前 manifest 动态收集。</summary>
     private static readonly string[] CommonClientI18nKeys =
     [
@@ -62,18 +44,13 @@ public sealed partial class FluidStaticRenderer
         string titleKey,
         string currentPath,
         string description,
-        string descriptionKey,
-        string number,
-        Dictionary<string, object?>[] items,
-        string emptyText)
+        Dictionary<string, object?>[] items)
     {
         var model = CreatePageModel(site, text, theme, title, currentPath);
-        model["hero"] = CreateHeroModel(title, description, number, titleKey, descriptionKey);
+        model["hero"] = CreateHeroModel(title, description, titleKey);
         model["items"] = items;
         model["hasItems"] = items.Length > 0;
         model["itemCount"] = items.Length;
-        model["emptyText"] = emptyText;
-        model["emptyTextKey"] = ThemeTextKey(theme, "emptyList");
         return model;
     }
 
@@ -97,8 +74,8 @@ public sealed partial class FluidStaticRenderer
             {
                 ["scriptUrl"] = "/_bocchi/fluid-static-v1.js",
             },
-            ["text"] = CreateTextModel(text, theme),
-            ["localization"] = CreateLocalizationModel(text, site.Navigation),
+            ["text"] = CreateTextModel(text),
+            ["localization"] = CreateLocalizationModel(text, site.Navigation, site.ConfigText),
             ["page"] = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["title"] = title,
@@ -249,9 +226,6 @@ public sealed partial class FluidStaticRenderer
             ["copyrightNotice"] = site.CopyrightNotice,
             ["authorName"] = site.AuthorName,
             ["authorTimeZone"] = site.AuthorTimeZone,
-            ["accentColor"] = site.AccentColor,
-            ["cjkFontStylesheetUrl"] = site.CjkFontStylesheetUrl,
-            ["cjkFontOrigin"] = site.CjkFontOrigin,
             ["enableSearch"] = site.EnableSearch,
             ["generatedYear"] = site.GeneratedYear,
         };
@@ -440,78 +414,15 @@ public sealed partial class FluidStaticRenderer
     }
 
     /// <summary>创建页面 Hero 模型。</summary>
-    private static Dictionary<string, object?> CreateHeroModel(string title, string description, string number, string? titleKey = null, string? descriptionKey = null)
+    private static Dictionary<string, object?> CreateHeroModel(string title, string description, string? titleKey = null)
     {
         return new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["title"] = title,
             ["titleKey"] = titleKey ?? string.Empty,
             ["description"] = description,
-            ["descriptionKey"] = descriptionKey ?? string.Empty,
-            ["number"] = number,
         };
     }
-
-    /// <summary>创建首页 Theme 配置文案模型，同时准备浏览器端语言切换需要的虚拟 i18n key。</summary>
-    private static HomeCopyModel CreateHomeCopyModel(
-        JsonElement context,
-        FluidStaticTextResolver text,
-        IReadOnlyDictionary<string, string> configTextFormats)
-    {
-        var titleValues = ReadLocalizedTextConfig(context, ["theme", "config", "home", "heroTitle"]);
-        var subtitleValues = ReadLocalizedTextConfig(context, ["theme", "config", "home", "heroSubtitle"]);
-        var tagValues = ReadLocalizedTextListConfig(context, ["theme", "config", "home", "tags"]);
-        var title = ResolveLocalizedText(titleValues, text);
-        var subtitle = ResolveLocalizedText(subtitleValues, text);
-        var titleFormat = GetTextFormat(configTextFormats, "home.heroTitle");
-        var subtitleFormat = GetTextFormat(configTextFormats, "home.heroSubtitle");
-        var currentTags = ResolveLocalizedList(tagValues, text);
-        var slotCount = Math.Max(currentTags.Length, tagValues.Values.Select(tagList => tagList.Length).DefaultIfEmpty(0).Max());
-        var tagSlots = Enumerable.Range(0, slotCount)
-            .Select(index => new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                ["label"] = index < currentTags.Length ? currentTags[index] : string.Empty,
-                ["i18nKey"] = HomeTagClientKeyPrefix + index.ToString(CultureInfo.InvariantCulture),
-            })
-            .ToArray();
-
-        var clientText = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal)
-        {
-            [HomeHeroTitleClientKey] = titleValues,
-            [HomeHeroSubtitleClientKey] = subtitleValues,
-        };
-        for (var index = 0; index < slotCount; index++)
-        {
-            clientText[HomeTagClientKeyPrefix + index.ToString(CultureInfo.InvariantCulture)] =
-                tagValues.ToDictionary(
-                    pair => pair.Key,
-                    pair => index < pair.Value.Length ? pair.Value[index] : string.Empty,
-                    StringComparer.OrdinalIgnoreCase);
-        }
-
-        var templateModel = new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["heroTitle"] = title,
-            ["heroTitleHtml"] = FluidStaticInlineTextRenderer.Render(title, titleFormat),
-            ["heroTitleKey"] = HomeHeroTitleClientKey,
-            ["heroTitleFormat"] = ToClientTextFormat(titleFormat),
-            ["heroSubtitle"] = subtitle,
-            ["heroSubtitleHtml"] = FluidStaticInlineTextRenderer.Render(subtitle, subtitleFormat),
-            ["heroSubtitleKey"] = HomeHeroSubtitleClientKey,
-            ["heroSubtitleFormat"] = ToClientTextFormat(subtitleFormat),
-            ["tagSlots"] = tagSlots,
-            ["hasTags"] = tagSlots.Length > 0,
-        };
-        return new HomeCopyModel(templateModel, clientText);
-    }
-
-    /// <summary>读取字段声明的文本格式；未声明时返回 plain。</summary>
-    private static string GetTextFormat(IReadOnlyDictionary<string, string> formats, string key)
-        => formats.TryGetValue(key, out var format) ? format : FluidStaticInlineTextRenderer.PlainFormat;
-
-    /// <summary>转换为前端 data attribute；plain 不输出属性，保持普通 i18n 路径。</summary>
-    private static string ToClientTextFormat(string format)
-        => FluidStaticInlineTextRenderer.IsInlineColorFormat(format) ? FluidStaticInlineTextRenderer.InlineColorFormat : string.Empty;
 
     /// <summary>读取 Theme 配置中的多语言文本对象；非对象值被当作当前语言的单值配置处理。</summary>
     private static Dictionary<string, string> ReadLocalizedTextConfig(JsonElement context, IReadOnlyList<string> path)
@@ -527,7 +438,7 @@ public sealed partial class FluidStaticRenderer
             var raw = element.GetString();
             return string.IsNullOrWhiteSpace(raw) ? [] : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
-                [""] = raw.Trim(),
+                [""] = raw,
             };
         }
 
@@ -537,10 +448,10 @@ public sealed partial class FluidStaticRenderer
         }
 
         return element.EnumerateObject()
-            .Where(property => property.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(property.Value.GetString()))
+            .Where(property => property.Value.ValueKind == JsonValueKind.String)
             .ToDictionary(
                 property => property.Name.Trim(),
-                property => property.Value.GetString()!.Trim(),
+                property => property.Value.GetString()!,
                 StringComparer.OrdinalIgnoreCase);
     }
 
@@ -558,87 +469,20 @@ public sealed partial class FluidStaticRenderer
             .Select(property => new KeyValuePair<string, string[]>(
                 property.Name.Trim(),
                 property.Value.EnumerateArray()
-                    .Where(item => item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
-                    .Select(item => item.GetString()!.Trim())
+                    .Where(item => item.ValueKind == JsonValueKind.String)
+                    .Select(item => item.GetString()!)
                     .ToArray()))
-            .Where(pair => pair.Value.Length > 0)
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>按当前语言、站点主要语言、任意可用值的顺序解析多语言文本。</summary>
-    private static string ResolveLocalizedText(Dictionary<string, string> values, FluidStaticTextResolver text)
-    {
-        foreach (var language in CreateConfigLanguageFallbacks(values.Keys, text))
-        {
-            if (values.TryGetValue(language, out var value))
-            {
-                return value;
-            }
-        }
-
-        return values.Values.FirstOrDefault() ?? string.Empty;
-    }
-
-    /// <summary>按当前语言、站点主要语言、任意可用值的顺序解析多语言列表。</summary>
-    private static string[] ResolveLocalizedList(Dictionary<string, string[]> values, FluidStaticTextResolver text)
-    {
-        foreach (var language in CreateConfigLanguageFallbacks(values.Keys, text))
-        {
-            if (values.TryGetValue(language, out var value))
-            {
-                return value;
-            }
-        }
-
-        return values.Values.FirstOrDefault() ?? [];
-    }
-
-    /// <summary>为 Theme 配置多语言值创建回退顺序，额外保留空语言 key 兼容单值配置。</summary>
-    private static IEnumerable<string> CreateConfigLanguageFallbacks(IEnumerable<string> availableLanguages, FluidStaticTextResolver text)
-    {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var language in new[] { text.CurrentLanguage, text.PrimaryLanguage, string.Empty })
-        {
-            if (seen.Add(language))
-            {
-                yield return language;
-            }
-        }
-
-        foreach (var language in text.EnabledLanguages.Select(language => language.Code).Concat(availableLanguages))
-        {
-            if (!string.IsNullOrWhiteSpace(language) && seen.Add(language))
-            {
-                yield return language;
-            }
-        }
-    }
-
     /// <summary>创建模板中用短属性名访问的前台文案模型，避免 Fluid 解析带点号的 i18n key。</summary>
-    private static Dictionary<string, object?> CreateTextModel(
-        FluidStaticTextResolver text,
-        IReadOnlyDictionary<string, object?> theme)
+    private static Dictionary<string, object?> CreateTextModel(FluidStaticTextResolver text)
     {
         return new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["homeSelectedWriting"] = text.Get(ThemeTextKey(theme, "homeSelectedWriting")),
-            ["homeSelectedWork"] = text.Get(ThemeTextKey(theme, "homeSelectedWork")),
-            ["homeRecentNotes"] = text.Get(ThemeTextKey(theme, "homeRecentNotes")),
             ["homeFriends"] = text.Get("menu.friends"),
-            ["all"] = text.Get(ThemeTextKey(theme, "all")),
-            ["emptyList"] = text.Get(ThemeTextKey(theme, "emptyList")),
-            ["colophonBuiltWith"] = text.Get(ThemeTextKey(theme, "colophonBuiltWith")),
-            ["searchLabel"] = text.Get(ThemeTextKey(theme, "searchLabel")),
-            ["searchPlaceholder"] = text.Get(ThemeTextKey(theme, "searchPlaceholder")),
-            ["searchNoResults"] = text.Get(ThemeTextKey(theme, "searchNoResults")),
-            ["linkLabel"] = text.Get(ThemeTextKey(theme, "linkLabel")),
-            ["pageLabel"] = text.Get(ThemeTextKey(theme, "pageLabel")),
-            ["articleBackPrefix"] = text.Get(ThemeTextKey(theme, "articleBackPrefix")),
-            ["toggleAppearance"] = text.Get(ThemeTextKey(theme, "toggleAppearance")),
             ["openMenu"] = text.Get("common.openMenu"),
             ["languageLabel"] = text.Get("common.language"),
-            ["languageSwitchLabel"] = text.Get(ThemeTextKey(theme, "languageSwitchLabel")),
-            ["currentLanguageLabel"] = text.Get(ThemeTextKey(theme, "currentLanguageLabel")),
             ["appearanceLabel"] = text.Get("common.appearance"),
             ["appearanceAuto"] = text.Get("common.appearanceAuto"),
             ["appearanceLight"] = text.Get("common.appearanceLight"),
@@ -687,10 +531,6 @@ public sealed partial class FluidStaticRenderer
         };
     }
 
-    /// <summary>按当前 Theme id 创建私有 i18n key，确保公共 renderer 不绑定具体 Theme namespace。</summary>
-    private static string ThemeTextKey(IReadOnlyDictionary<string, object?> theme, string suffix)
-        => $"theme.{theme["id"]}.{suffix}";
-
     /// <summary>收集 Menu tree 中的动态 i18n key，确保浏览器语言切换能更新用户自定义菜单文案。</summary>
     private static IEnumerable<string> EnumerateNavigationI18nKeys(IEnumerable<JsonElement> navigation)
     {
@@ -715,10 +555,6 @@ public sealed partial class FluidStaticRenderer
     /// <summary>过滤发布内容；预览构建可以通过 includeDrafts 纳入草稿。</summary>
     private static IEnumerable<JsonElement> FilterVisible(IEnumerable<JsonElement> items, bool includeDrafts)
         => items.Where(item => includeDrafts || string.Equals(GetString(item, "status"), "published", StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>限制首页展示数量。</summary>
-    private static JsonElement[] Limit(JsonElement[] items, int count)
-        => items.Take(Math.Max(0, count)).ToArray();
 
     /// <summary>获取前一条内容。</summary>
     private static JsonElement? Previous(JsonElement[] items, int index)
@@ -768,13 +604,6 @@ public sealed partial class FluidStaticRenderer
             ? value.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? string.Empty)
             : [];
 
-    /// <summary>读取配置中的整数。</summary>
-    private static int GetConfigInt(JsonElement root, string[] path, int fallback)
-    {
-        var value = TryGetPath(root, path);
-        return value?.ValueKind == JsonValueKind.Number && value.Value.TryGetInt32(out var number) ? number : fallback;
-    }
-
     /// <summary>读取配置中的布尔值；缺失时使用 Theme schema 定义的默认语义。</summary>
     private static bool GetConfigBool(JsonElement root, string[] path, bool fallback)
     {
@@ -810,45 +639,12 @@ public sealed partial class FluidStaticRenderer
     private static string FormatDate(DateTimeOffset? value, string timeZone)
         => value is null ? string.Empty : $"{value.Value:yyyy-MM-dd} {timeZone}";
 
-    /// <summary>中文网页字体样式表只接受完整的 https 网址，其余一律当作没设置（不发任何外部请求）。</summary>
-    internal static string NormalizeCjkFontStylesheetUrl(string? value)
-    {
-        var trimmed = value?.Trim() ?? string.Empty;
-        return trimmed.Length > 0
-               && !trimmed.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))
-               && Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
-               && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
-               && !string.IsNullOrEmpty(uri.Host)
-            ? trimmed
-            : string.Empty;
-    }
-
-    /// <summary>样式表所在的 origin，用于 preconnect；没设置时为空。</summary>
-    private static string CjkFontOrigin(string stylesheetUrl)
-        => stylesheetUrl.Length == 0 ? string.Empty : new Uri(stylesheetUrl).GetLeftPart(UriPartial.Authority);
-
-    /// <summary>只接受十六进制 CSS color，避免配置值逃逸到 style 上下文。</summary>
-    private static string NormalizeAccentColor(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value) || value[0] != '#' || value.Length is not (4 or 7))
-        {
-            return DefaultAccentColor;
-        }
-
-        return value.Skip(1).All(Uri.IsHexDigit) ? value : DefaultAccentColor;
-    }
-
-    /// <summary>归一化文章时间 badge 的时区显示风格；未知值回退默认 UTC offset。</summary>
-    private static string NormalizeTimeZoneDisplayStyle(string? value)
-        => string.Equals(value?.Trim(), TimeZoneDisplayStyleIana, StringComparison.Ordinal)
-            ? TimeZoneDisplayStyleIana
-            : TimeZoneDisplayStyleUtcOffset;
-
     /// <summary>默认 Theme 输入集合。</summary>
     private sealed record ThemeInputSet(
         JsonElement ThemeContext,
         JsonElement[] Navigation,
         JsonElement[] PostCategories,
+        JsonElement[] WorkCategories,
         JsonElement[] Posts,
         JsonElement[] Pages,
         JsonElement[] Works,
@@ -859,14 +655,12 @@ public sealed partial class FluidStaticRenderer
         public bool IncludeDrafts => TryGetPath(ThemeContext, ["build", "includeDrafts"])?.ValueKind == JsonValueKind.True;
     }
 
-    /// <summary>首页配置文案的模板模型与浏览器端 i18n 扩展数据。</summary>
-    private sealed record HomeCopyModel(
-        Dictionary<string, object?> TemplateModel,
-        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> ClientText);
-
     /// <summary>布局层常用站点信息。</summary>
     private sealed record SiteInfo
     {
+        /// <summary>按 schema 白名单收集的客户端配置文案。</summary>
+        public IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> ConfigText { get; init; } = new Dictionary<string, IReadOnlyDictionary<string, string>>();
+
         /// <summary>站点标题。</summary>
         public required string Title { get; init; }
 
@@ -891,21 +685,6 @@ public sealed partial class FluidStaticRenderer
         /// <summary>作者时区。</summary>
         public required string AuthorTimeZone { get; init; }
 
-        /// <summary>文章详情页默认是否优先展示更新时间。</summary>
-        public required bool ShowUpdatedAt { get; init; }
-
-        /// <summary>文章详情页时间 badge 的时区显示风格。</summary>
-        public required string TimeZoneDisplayStyle { get; init; }
-
-        /// <summary>经过 CSS 安全归一化的 accent color。</summary>
-        public required string AccentColor { get; init; }
-
-        /// <summary>可选的中文网页字体样式表（完整 https 网址），空表示不加载。</summary>
-        public string CjkFontStylesheetUrl { get; init; } = string.Empty;
-
-        /// <summary>样式表 origin，供 preconnect 使用。</summary>
-        public string CjkFontOrigin { get; init; } = string.Empty;
-
         /// <summary>是否启用前台静态搜索（theme features.search ∧ site enableSearch）。</summary>
         public bool EnableSearch { get; init; }
 
@@ -929,12 +708,6 @@ public sealed partial class FluidStaticRenderer
             var timeZone = TryGetPath(context, ["author", "timeZone"])?.GetString()
                 ?? TryGetPath(context, ["site", "timeZone"])?.GetString()
                 ?? "UTC";
-            var showUpdatedAt = GetConfigBool(context, ["theme", "config", "reading", "showUpdatedAt"], true);
-            var timeZoneDisplayStyle = NormalizeTimeZoneDisplayStyle(
-                TryGetPath(context, ["theme", "config", "reading", "timeZoneDisplayStyle"])?.GetString());
-            var accent = NormalizeAccentColor(TryGetPath(context, ["theme", "config", "visual", "accentColor"])?.GetString());
-            var cjkFontUrl = NormalizeCjkFontStylesheetUrl(
-                TryGetPath(context, ["theme", "config", "visual", "cjkFontStylesheetUrl"]) is { ValueKind: JsonValueKind.String } cjk ? cjk.GetString() : null);
             var enableSearch = GetConfigBool(context, ["features", "search"], false);
             var generatedAtRaw = TryGetPath(context, ["build", "generatedAt"])?.GetString();
             var generatedYear = DateTimeOffset.TryParse(generatedAtRaw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var generatedAt)
@@ -951,11 +724,6 @@ public sealed partial class FluidStaticRenderer
                 CopyrightNotice = string.IsNullOrWhiteSpace(copyright) ? $"{title} · {generatedYear}" : copyright!,
                 AuthorName = author,
                 AuthorTimeZone = timeZone,
-                ShowUpdatedAt = showUpdatedAt,
-                TimeZoneDisplayStyle = timeZoneDisplayStyle,
-                AccentColor = accent,
-                CjkFontStylesheetUrl = cjkFontUrl,
-                CjkFontOrigin = CjkFontOrigin(cjkFontUrl),
                 EnableSearch = enableSearch,
                 GeneratedYear = generatedYear,
             };

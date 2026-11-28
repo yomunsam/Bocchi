@@ -2,6 +2,25 @@ namespace Bocchi.GeneratorContract.Tests;
 
 public sealed class ThemeContractTests
 {
+
+    [Fact]
+    public void ConfigurationSchema_ReadsVisibilityAndFormMetadata()
+    {
+        var schema = System.Text.Json.JsonSerializer.Deserialize<ThemeConfigSchema>(
+            """
+            {"schemaVersion":"1.0","groups":[{"id":"g","title":"G","fields":[{
+              "key":"child","title":"Child","type":"string","placeholder":"hint","helpText":"help","required":true,
+              "visibleWhen":{"key":"master","equals":true}
+            }]}]}
+            """, SchemaJsonOptions)!;
+        schema.SchemaVersion.Should().Be("1.0");
+        var field = schema.Groups.Single().Fields.Single();
+        field.Placeholder.Should().Be("hint");
+        field.HelpText.Should().Be("help");
+        field.Required.Should().BeTrue();
+        field.VisibleWhen!.EqualValue!.Value.GetBoolean().Should().BeTrue();
+    }
+
     /// <summary>Theme package validation 同等 JSON 配置，复用以避免测试里重复创建 serializer options。</summary>
     private static readonly System.Text.Json.JsonSerializerOptions SchemaJsonOptions = new(System.Text.Json.JsonSerializerDefaults.Web)
     {

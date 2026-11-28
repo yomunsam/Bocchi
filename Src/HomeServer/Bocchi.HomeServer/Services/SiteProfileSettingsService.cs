@@ -16,6 +16,8 @@ namespace Bocchi.HomeServer.Services;
 /// </summary>
 public sealed class SiteProfileSettingsService
 {
+    private static readonly SemaphoreSlim RefreshLock = new(1, 1);
+
     private readonly BocchiDbContext _db;
     private readonly BocchiDataLayout _layout;
     private readonly TimeProvider _time;
@@ -55,30 +57,32 @@ public sealed class SiteProfileSettingsService
     /// <summary>
     /// 启动时同步：若 workspace 已有 <c>site.yaml</c>，以文件为准灌入数据库；
     /// 仅当文件不存在时才把数据库投影写出。绝不在启动时用 DB 默认值覆盖已有文件。
-    /// 过新 <c>formatVersion</c> 拒绝灌库（也不改写文件）。
+    /// 非法或过新的 <c>formatVersion</c> 拒绝灌库，并保留文件。
     /// </summary>
-    public async Task EnsureAsync(CancellationToken cancellationToken = default)
+    public Task EnsureAsync(CancellationToken cancellationToken = default)
+        => ReloadFromWorkspaceIfValidAsync(cancellationToken);
+
+    /// <summary>重新读取站点 YAML 并同步数据库；文件缺失时沿用初始化逻辑。</summary>
+    public async Task ReloadFromWorkspaceIfValidAsync(CancellationToken cancellationToken = default)
+    {
+        await RefreshLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await ReloadUnderLockAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            RefreshLock.Release();
+        }
+    }
+
+    private async Task ReloadUnderLockAsync(CancellationToken cancellationToken)
     {
         var file = _layout.Workspace.SiteSettingsFile;
         if (File.Exists(file) && new FileInfo(file).Length > 0)
         {
-            if (!WorkspaceFormatVersion.TryReadFromFile(file, out var formatVersion))
-            {
-                _logger.LogError("site.yaml 无法解析 formatVersion，跳过启动灌库，保留原有数据库投影。");
-                return;
-            }
-
-            if (formatVersion > WorkspaceFormatVersion.Current)
-            {
-                _logger.LogError(
-                    "site.yaml formatVersion={FormatVersion} 比当前 Bocchi 支持的 {Current} 更新，跳过启动灌库，不改写文件。",
-                    formatVersion,
-                    WorkspaceFormatVersion.Current);
-                throw new InvalidOperationException(
-                    $"site.yaml formatVersion={formatVersion} 比当前 Bocchi 支持的 {WorkspaceFormatVersion.Current} 更新。请升级 Bocchi，或恢复较旧的 workspace。拒绝灌库。");
-            }
-
-            await ImportWorkspaceIntoDbAsync(file, cancellationToken).ConfigureAwait(false);
+            var root = await LoadSiteYamlRootAsync(file, cancellationToken).ConfigureAwait(false);
+            await ImportWorkspaceIntoDbAsync(root, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -105,19 +109,29 @@ public sealed class SiteProfileSettingsService
     /// </summary>
     public async Task SyncLanguageAsync(string language, CancellationToken cancellationToken = default)
     {
-        WorkspaceFormatVersion.EnsureExistingFileAllowsWrite(_layout.Workspace.SiteSettingsFile);
-
         var normalized = string.IsNullOrWhiteSpace(language) ? "zh-CN" : language.Trim();
-        var settings = await GetAsync(cancellationToken).ConfigureAwait(false);
-        if (string.Equals(settings.Language, normalized, StringComparison.Ordinal))
+        await RefreshLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            return;
-        }
+            var file = _layout.Workspace.SiteSettingsFile;
+            if (!File.Exists(file) || new FileInfo(file).Length == 0)
+            {
+                await ReloadUnderLockAsync(cancellationToken).ConfigureAwait(false);
+            }
 
-        settings.Language = normalized;
-        settings.UpdatedAt = _time.GetUtcNow();
-        await WriteWorkspaceSiteYamlAsync(settings, cancellationToken).ConfigureAwait(false);
-        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            var root = await LoadSiteYamlRootAsync(file, cancellationToken).ConfigureAwait(false);
+            if (!string.Equals(GetScalar(root, "language"), normalized, StringComparison.Ordinal))
+            {
+                SetScalar(root, "language", normalized);
+                await WriteYamlAsync(file, root, cancellationToken).ConfigureAwait(false);
+            }
+
+            await ImportWorkspaceIntoDbAsync(root, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            RefreshLock.Release();
+        }
     }
 
     private SiteProfileSettings CreateDefaultSettings()
@@ -144,21 +158,18 @@ public sealed class SiteProfileSettingsService
     }
 
     /// <summary>从已有 site.yaml 读取站点资料字段并写入 DB；与 DB 冲突时保留文件并记 Warning。</summary>
-    private async Task ImportWorkspaceIntoDbAsync(string file, CancellationToken cancellationToken)
+    private async Task ImportWorkspaceIntoDbAsync(YamlMappingNode root, CancellationToken cancellationToken)
     {
-        var root = await LoadSiteYamlRootAsync(file, cancellationToken).ConfigureAwait(false);
         var fromFile = ReadProfileFields(root);
         var settings = await GetAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Entry(settings).ReloadAsync(cancellationToken).ConfigureAwait(false);
 
-        if (ProfileDiffers(settings, fromFile))
+        if (!ProfileDiffers(settings, fromFile))
         {
-            _logger.LogWarning(
-                "site.yaml 与数据库站点资料不一致，以 workspace 为准（title={Title}, baseUrl={BaseUrl}, language={Language}）。",
-                fromFile.SiteName,
-                fromFile.PublicBaseUrl,
-                fromFile.Language);
+            return;
         }
 
+        _logger.LogWarning("site.yaml 与数据库站点资料不一致，以 workspace 为准。");
         settings.SiteName = fromFile.SiteName;
         settings.DefaultTitle = fromFile.DefaultTitle;
         settings.Description = fromFile.Description;
@@ -190,7 +201,11 @@ public sealed class SiteProfileSettingsService
         SetScalar(root, "baseUrl", settings.PublicBaseUrl);
         SetScalar(root, "copyright", settings.CopyrightNotice);
         SetScalar(root, "defaultThemeId", settings.DefaultThemeId);
+        await WriteYamlAsync(file, root, cancellationToken).ConfigureAwait(false);
+    }
 
+    private static async Task WriteYamlAsync(string file, YamlMappingNode root, CancellationToken cancellationToken)
+    {
         var stream = new YamlStream(new YamlDocument(root));
         await using var output = File.Create(file);
         await using var writer = new StreamWriter(output);
@@ -238,12 +253,29 @@ public sealed class SiteProfileSettingsService
             return new YamlMappingNode();
         }
 
-        var stream = new YamlStream();
-        using var stringReader = new StringReader(raw);
-        stream.Load(stringReader);
-        return stream.Documents.Count > 0 && stream.Documents[0].RootNode is YamlMappingNode root
-            ? root
-            : new YamlMappingNode();
+        try
+        {
+            var stream = new YamlStream();
+            using var stringReader = new StringReader(raw);
+            stream.Load(stringReader);
+            if (stream.Documents.Count == 0)
+            {
+                return new YamlMappingNode();
+            }
+
+            if (stream.Documents[0].RootNode is YamlMappingNode root
+                && WorkspaceFormatVersion.TryReadFormatVersion(root, out var version))
+            {
+                WorkspaceFormatVersion.ThrowIfNewerThanCurrent(version);
+                return root;
+            }
+        }
+        catch (YamlDotNet.Core.YamlException ex)
+        {
+            throw new InvalidOperationException("无法解析 site.yaml，拒绝写入与灌库。", ex);
+        }
+
+        throw new InvalidOperationException("site.yaml 必须是映射，formatVersion 须为正整数。");
     }
 
     private static void SetScalar(YamlMappingNode root, string key, string value)

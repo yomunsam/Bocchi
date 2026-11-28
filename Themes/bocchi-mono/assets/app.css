@@ -343,7 +343,7 @@ html[data-theme="dark"] .theme-menu__menu{box-shadow:0 18px 38px rgba(0,0,0,.34)
   font-family:var(--font-mono);
   font-size:13px;
 }
-.meta-line span:empty{display:none}
+.meta-line[hidden],.meta-line span:empty{display:none}
 .not-found{min-height:calc(78vh - var(--topbar-h))}
 .section-title-row{margin-bottom:28px}
 

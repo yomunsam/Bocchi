@@ -46,22 +46,21 @@ public static class SiteSettingsLoader
             return LoadResult.Fail<SiteSettings>(errors);
         }
 
-        var formatVersion = Bocchi.Workspace.WorkspaceFormatVersion.ReadFormatVersion(mapping);
-        if (formatVersion > Bocchi.Workspace.WorkspaceFormatVersion.Current)
-        {
-            errors.Add(new ContentValidationError(
-                siteLocation.RelativePath, ContentKind.SiteSettings, "formatVersion",
-                ContentErrorSeverity.Error, "SITE_FORMAT_VERSION_UNSUPPORTED",
-                $"site.yaml formatVersion={formatVersion} 比当前 Bocchi 支持的 {Bocchi.Workspace.WorkspaceFormatVersion.Current} 更新。请升级 Bocchi，或恢复较旧的 workspace。"));
-            return LoadResult.Fail<SiteSettings>(errors);
-        }
-
-        if (formatVersion < 1)
+        if (!WorkspaceFormatVersion.TryReadFormatVersion(mapping, out var formatVersion))
         {
             errors.Add(new ContentValidationError(
                 siteLocation.RelativePath, ContentKind.SiteSettings, "formatVersion",
                 ContentErrorSeverity.Error, "SITE_FORMAT_VERSION_INVALID",
-                $"site.yaml formatVersion={formatVersion} 无效。"));
+                "site.yaml formatVersion 必须是正整数。"));
+            return LoadResult.Fail<SiteSettings>(errors);
+        }
+
+        if (formatVersion > WorkspaceFormatVersion.Current)
+        {
+            errors.Add(new ContentValidationError(
+                siteLocation.RelativePath, ContentKind.SiteSettings, "formatVersion",
+                ContentErrorSeverity.Error, "SITE_FORMAT_VERSION_UNSUPPORTED",
+                $"site.yaml formatVersion={formatVersion} 比当前 Bocchi 支持的 {WorkspaceFormatVersion.Current} 更新。请升级 Bocchi，或恢复较旧的 workspace。"));
             return LoadResult.Fail<SiteSettings>(errors);
         }
 

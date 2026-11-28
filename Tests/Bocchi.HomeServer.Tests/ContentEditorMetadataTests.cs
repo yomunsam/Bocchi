@@ -1,6 +1,10 @@
 using System.Reflection;
 
+using Bocchi.ContentModel;
 using Bocchi.HomeServer.Components.Pages.Admin.Content;
+using Bocchi.HomeServer.Services;
+using Bocchi.Workspace;
+using Bocchi.Workspace.Content;
 
 namespace Bocchi.HomeServer.Tests;
 
@@ -13,7 +17,7 @@ public sealed class ContentEditorMetadataTests
     [Fact]
     public void UntouchedTagsBox_KeepsScalarTagsLine()
     {
-        var editor = LoadPost("title: Hello\nslug: hello\nstatus: draft\ntags: a, b");
+        var editor = LoadEditor("title: Hello\nslug: hello\nstatus: draft\ntags: a, b");
 
         var yaml = BuildYaml(editor);
 
@@ -25,7 +29,7 @@ public sealed class ContentEditorMetadataTests
     [Fact]
     public void EditedTagsBox_WritesSequence()
     {
-        var editor = LoadPost("title: Hello\nslug: hello\nstatus: draft\ntags: a, b");
+        var editor = LoadEditor("title: Hello\nslug: hello\nstatus: draft\ntags: a, b");
         SetField(editor, "_tagsText", "x, y");
 
         var yaml = BuildYaml(editor);
@@ -34,9 +38,74 @@ public sealed class ContentEditorMetadataTests
         yaml.Should().NotContain("a, b");
     }
 
-    private static ContentEditor LoadPost(string yaml)
+    /// <summary>旧名称回显为 slug，同名冲突优先采用 slug，树外的值原样保存并显示提示。</summary>
+    [Theory]
+    [InlineData("随笔", "essays", false)]
+    [InlineData("ESSAYS", "essays", false)]
+    [InlineData("手写分类", "手写分类", true)]
+    public void PostCategory_LoadsAndSavesStableSelection(string original, string expected, bool unavailable)
     {
-        var editor = new ContentEditor { Path = PostPath };
+        CategoryTreeNode[] roots = [new("first", "essays", "other", [new("second", "随笔", "essays", [])])];
+        var editor = LoadEditor($"title: Hello\ncategory: {original}", categories: roots);
+
+        typeof(ContentEditor).GetField("_category", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(editor).Should().Be(expected);
+        typeof(ContentEditor).GetProperty("CategoryUnavailable", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(editor).Should().Be(unavailable);
+        BuildYaml(editor).Should().Contain($"category: {expected}");
+    }
+
+    /// <summary>作品表单编辑标题时保留手写分类和扩展字段。</summary>
+    [Fact]
+    public void WorkMetadata_PreservesCategoryAndUnknownFields()
+    {
+        var editor = LoadEditor("title: Hello\ncategory: web-apps\ncustom:\n  color: red", "works/2026/hello/index.md");
+        SetField(editor, "_title", "Edited");
+
+        BuildYaml(editor).Should().Contain("title: Edited").And.Contain("category: web-apps")
+            .And.Contain("custom:\n  color: red");
+    }
+
+    /// <summary>实际工作区启用的语言及系统路由不可被页面占用。</summary>
+    [Fact]
+    public void PageSlug_RejectsReservedRoutesAndEnabledLanguages()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var layout = new BocchiDataLayout(root.FullName);
+            Directory.CreateDirectory(layout.Workspace.SiteDirectory);
+            File.WriteAllText(layout.Workspace.LocalizationFile, """
+                primaryLanguage: zh-CN
+                enabledLanguages:
+                  - code: zh-CN
+                  - code: en-US
+                """);
+            var service = new ContentEditingService(layout, new MarkdownPipeline(), TimeProvider.System);
+            foreach (var slug in new[] { "search", "404", "feed.xml", "sitemap.xml", "robots.txt", "search-index.json", ".well-known", "en-us", "zh-cn" })
+            {
+                service.ValidateNewUrlSlug(ContentKind.Page, slug).Issue.Should().Be(ContentSlugValidationIssue.ReservedRoute, slug);
+                service.ValidateUrlSlug(ContentKind.Page, null, slug).Issue.Should().Be(ContentSlugValidationIssue.ReservedRoute, slug);
+            }
+
+            service.ValidateNewUrlSlug(ContentKind.Page, "ja-jp").IsAvailable.Should().BeTrue();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    private static ContentEditor LoadEditor(string yaml, string path = PostPath, CategoryTreeNode[]? categories = null)
+    {
+        var editor = new ContentEditor { Path = path };
+        if (categories is not null)
+        {
+            var options = typeof(ContentEditor).GetMethod("FlattenCategoryOptions", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [categories]);
+            SetField(editor, "_postCategories", options);
+        }
+
         SetField(editor, "_yaml", yaml);
         typeof(ContentEditor)
             .GetMethod("LoadMetadataFromYaml", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(string), typeof(string)])!

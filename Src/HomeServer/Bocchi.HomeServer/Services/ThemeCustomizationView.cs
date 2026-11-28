@@ -55,6 +55,12 @@ public sealed class ThemeConfigGroupView
 /// <summary>Theme 配置 schema 的单字段 Dashboard 视图。</summary>
 public sealed class ThemeConfigFieldView
 {
+    /// <summary>合并默认值后的配置，用于比较未提交的表单字段。</summary>
+    internal System.Text.Json.JsonElement? CurrentValue { get; init; }
+
+    /// <summary>控制此字段显隐的结构化条件。</summary>
+    public ThemeConfigVisibilityRule? VisibleWhen { get; init; }
+
     /// <summary>字段 key，支持点分路径，例如 <c>home.featuredPosts</c>。</summary>
     public required string Key { get; init; }
 

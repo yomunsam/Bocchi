@@ -22,6 +22,9 @@ public sealed record Work
 
     public string? Period { get; init; }
 
+    /// <summary>作品的分类 slug 或分类名称。</summary>
+    public string? Category { get; init; }
+
     public MediaReference? Cover { get; init; }
 
     public IReadOnlyList<WorkLink> Links { get; init; } = [];

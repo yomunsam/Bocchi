@@ -42,6 +42,9 @@ public sealed record BuildOptions
     /// HomeServer 注入的 Post Category tree 快照。CLI 或测试未提供时，Generator 会从文章 frontmatter category 派生扁平 tree。
     /// </summary>
     public IReadOnlyList<BuildCategoryNode> PostCategories { get; init; } = [];
+
+    /// <summary>HomeServer 注入的作品分类树快照；未提供时从作品的 category 派生。</summary>
+    public IReadOnlyList<BuildCategoryNode> WorkCategories { get; init; } = [];
 }
 
 /// <summary>一次构建使用的站点本地化快照，供 Theme Context 输出使用。</summary>

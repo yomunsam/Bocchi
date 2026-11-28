@@ -120,7 +120,8 @@ public sealed class ThemeInputWriter
 
         Add("site.json", ContractSchemaIds.Site, MapSite(graph.Site));
         Add("navigation.json", ContractSchemaIds.Navigation, MapNavigation(graph, manifest, localization));
-        Add("post-categories.json", ContractSchemaIds.PostCategories, graph.PostCategories.Select(MapPostCategory).ToArray());
+        Add("post-categories.json", ContractSchemaIds.PostCategories, graph.PostCategories.Select(MapCategory).ToArray());
+        Add("work-categories.json", ContractSchemaIds.WorkCategories, graph.WorkCategories.Select(MapCategory).ToArray());
         Add("posts.json", ContractSchemaIds.Posts, graph.Posts.Select(post => MapPost(post, graph.Site.NormalizedBaseUrl)).ToArray());
         Add("pages.json", ContractSchemaIds.Pages, graph.Pages.Select(page => MapPage(page, graph.Site.NormalizedBaseUrl)).ToArray());
         Add("works.json", ContractSchemaIds.Works, graph.Works.Select(work => MapWork(work, graph.Site.NormalizedBaseUrl)).ToArray());
@@ -836,6 +837,8 @@ public sealed class ThemeInputWriter
         Status = StatusToString(w.Status),
         Role = w.Role,
         Period = w.Period,
+        Category = w.Category,
+        CategorySlug = w.CategorySlug,
         Cover = MapMedia(w.Cover),
         Links = w.Links,
         Stack = w.Stack,
@@ -897,13 +900,14 @@ public sealed class ThemeInputWriter
         Order = f.Order,
     };
 
-    private static PostCategoryInput MapPostCategory(GraphPostCategory category) => new()
+    private static PostCategoryInput MapCategory(GraphPostCategory category) => new()
     {
         Name = category.Name,
+        LocalizedNames = category.LocalizedNames,
         Slug = category.Slug,
         SiteRelativeUrl = category.SiteRelativeUrl,
         Count = category.Count,
-        Children = category.Children.Select(MapPostCategory).ToArray(),
+        Children = category.Children.Select(MapCategory).ToArray(),
     };
 
     private static MediaReferenceInput? MapMedia(MediaReference? media)

@@ -49,33 +49,36 @@ public sealed class ContentGraphBuilder
         var site = BuildSite(scan.SiteSettings);
         var rewriter = new MediaPathRewriter();
 
-        var usedPostCategorySlugs = new HashSet<string>(StringComparer.Ordinal);
-        var configuredPostCategories = NormalizePostCategoryNodes(options.PostCategories, usedPostCategorySlugs);
-        var configuredPostCategoryLookup = BuildPostCategoryLookup(configuredPostCategories);
-        var derivedPostCategories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        var posts = BuildPosts(
-            scan.Posts,
-            options,
-            rewriter,
-            configuredPostCategoryLookup,
-            derivedPostCategories,
-            usedPostCategorySlugs,
-            site.Settings.Language);
+        var primaryLanguage = site.Settings.Language;
+        var postCategoryTree = new CategoryTree(options.PostCategories);
+        var posts = BuildPosts(scan.Posts, options, rewriter, postCategoryTree, primaryLanguage);
         EnsureUniqueContentVariants(posts.Select(p => (p.Localization.GroupId, p.Language)), "post");
-        EnsureUniqueSiteUrls(posts.Select(p => p.SiteRelativeUrl), "post");
-        var postCategories = BuildPostCategories(configuredPostCategories, derivedPostCategories, posts);
+        var postCategories = postCategoryTree.Build(posts.Select(p => p.CategorySlug), SiteUrlResolver.PostCategoryUrl);
 
-        var pages = BuildPages(scan.Pages, options, rewriter, site.Settings.Language);
+        var pages = BuildPages(scan.Pages, options, rewriter, primaryLanguage);
         EnsureUniqueContentVariants(pages.Select(p => (p.Localization.GroupId, p.Language)), "page");
-        EnsureUniqueSiteUrls(pages.Select(p => p.SiteRelativeUrl), "page");
 
-        var works = BuildWorks(scan.Works, options, rewriter, site.Settings.Language);
+        var workCategoryTree = new CategoryTree(options.WorkCategories);
+        var works = BuildWorks(scan.Works, options, rewriter, workCategoryTree, primaryLanguage);
         EnsureUniqueContentVariants(works.Select(w => (w.Localization.GroupId, w.Language)), "work");
-        EnsureUniqueSiteUrls(works.Select(w => w.SiteRelativeUrl), "work");
+        var workCategories = workCategoryTree.Build(works.Select(w => w.CategorySlug), SiteUrlResolver.WorkCategoryUrl);
+
+        EnsureTopLevelRoutes(
+            pages,
+            options.EnabledLanguages.Concat(posts.Select(p => p.Language))
+                .Concat(pages.Select(p => p.Language)).Concat(works.Select(w => w.Language)),
+            primaryLanguage);
 
         var notes = BuildNotes(scan.Notes, options, rewriter);
         EnsureUniqueSlugs(notes.Select(n => (Year: string.Empty, Slug: n.Id)), "note");
+
+        EnsureUniqueSiteUrls(
+            posts.Select(p => p.SiteRelativeUrl)
+                .Concat(pages.Select(p => p.SiteRelativeUrl))
+                .Concat(works.Select(w => w.SiteRelativeUrl))
+                .Concat(notes.Select(n => n.SiteRelativeUrl))
+                .Concat(postCategories.FlattenDepthFirst().Select(c => c.SiteRelativeUrl))
+                .Concat(workCategories.FlattenDepthFirst().Select(c => c.SiteRelativeUrl)));
 
         var friends = BuildFriends(scan.FriendLinks, options, rewriter);
 
@@ -88,6 +91,7 @@ public sealed class ContentGraphBuilder
             PostCategories = postCategories,
             Pages = pages,
             Works = works,
+            WorkCategories = workCategories,
             Notes = notes,
             Friends = friends,
             MediaAssets = rewriter.Assets,
@@ -111,9 +115,7 @@ public sealed class ContentGraphBuilder
         IReadOnlyList<PostDocument> docs,
         ContentGraphOptions opts,
         MediaPathRewriter rewriter,
-        IReadOnlyDictionary<string, string> configuredCategoryLookup,
-        Dictionary<string, string> derivedCategories,
-        HashSet<string> usedCategorySlugs,
+        CategoryTree categoryTree,
         string primaryLanguage)
     {
         var list = new List<GraphPost>(docs.Count);
@@ -156,15 +158,12 @@ public sealed class ContentGraphBuilder
                 PublishedAt = doc.Frontmatter.PublishedAt,
                 UpdatedAt = doc.Frontmatter.UpdatedAt,
                 Category = doc.Frontmatter.Category,
-                CategorySlug = ResolvePostCategorySlug(
-                    doc.Frontmatter.Category,
-                    configuredCategoryLookup,
-                    derivedCategories,
-                    usedCategorySlugs),
+                CategorySlug = categoryTree.ResolveSlug(doc.Frontmatter.Category),
                 Tags = doc.Frontmatter.Tags,
                 Summary = doc.Frontmatter.Summary,
                 Cover = rewrittenCover,
                 SiteRelativeUrl = ApplyPrimaryUnprefixedUrlPolicy(baseUrl, language, primaryLanguage),
+                SourceRelativePath = doc.Location.RelativePath,
                 BodyMarkdown = rewrittenMarkdown,
                 BodyHtml = rewrittenHtml,
                 Excerpt = doc.Body.Excerpt,
@@ -190,22 +189,17 @@ public sealed class ContentGraphBuilder
     }
 
     /// <summary>把外部 Category 快照清理为 Generator 内部树，并确保整棵树 slug 唯一。</summary>
-    private static List<NormalizedPostCategory> NormalizePostCategoryNodes(
-        IEnumerable<BuildCategoryNode> nodes,
-        HashSet<string> usedSlugs)
-        => NormalizePostCategoryNodes(nodes, usedSlugs, depth: 0);
-
-    private static List<NormalizedPostCategory> NormalizePostCategoryNodes(
+    private static List<NormalizedCategory> NormalizeCategoryNodes(
         IEnumerable<BuildCategoryNode> nodes,
         HashSet<string> usedSlugs,
-        int depth)
+        int depth = 0)
     {
         if (depth >= 5)
         {
             return [];
         }
 
-        var result = new List<NormalizedPostCategory>();
+        var result = new List<NormalizedCategory>();
         foreach (var node in nodes)
         {
             var name = string.IsNullOrWhiteSpace(node.Name) ? string.Empty : node.Name.Trim();
@@ -215,99 +209,88 @@ public sealed class ContentGraphBuilder
             }
 
             var slug = EnsureUniqueCategorySlug(CreateCategorySlug(node.Slug, name, node.Id), usedSlugs);
-            result.Add(new NormalizedPostCategory(
+            result.Add(new NormalizedCategory(
                 name,
                 slug,
-                NormalizePostCategoryNodes(node.Children, usedSlugs, depth + 1)));
+                node.LocalizedNames,
+                NormalizeCategoryNodes(node.Children, usedSlugs, depth + 1)));
         }
 
         return result;
     }
 
-    /// <summary>建立 name/slug 到稳定 slug 的查找表，让 Post frontmatter 可以用类别名或 slug 匹配 Category tree。</summary>
-    private static Dictionary<string, string> BuildPostCategoryLookup(IEnumerable<NormalizedPostCategory> nodes)
+    /// <summary>文章和作品分别维护各自的分类树与派生分类。</summary>
+    private sealed class CategoryTree
     {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var node in FlattenPostCategories(nodes))
+        private readonly HashSet<string> _usedSlugs = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<NormalizedCategory> _configured;
+        private readonly Dictionary<string, string> _lookup = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _derived = new(StringComparer.OrdinalIgnoreCase);
+
+        public CategoryTree(IEnumerable<BuildCategoryNode> nodes)
         {
-            result.TryAdd(node.Name, node.Slug);
-            result.TryAdd(node.Slug, node.Slug);
-        }
+            _configured = NormalizeCategoryNodes(nodes, _usedSlugs);
+            var flattened = FlattenCategories(_configured).ToArray();
 
-        return result;
-    }
-
-    /// <summary>解析文章 Category slug；未配置的 category 会派生成根级 Category，避免 posts.json 指向不可生成的页面。</summary>
-    private static string? ResolvePostCategorySlug(
-        string? category,
-        IReadOnlyDictionary<string, string> configuredCategoryLookup,
-        Dictionary<string, string> derivedCategories,
-        HashSet<string> usedCategorySlugs)
-    {
-        if (string.IsNullOrWhiteSpace(category))
-        {
-            return null;
-        }
-
-        var name = category.Trim();
-        if (configuredCategoryLookup.TryGetValue(name, out var configuredSlug))
-        {
-            return configuredSlug;
-        }
-
-        if (derivedCategories.TryGetValue(name, out var derivedSlug))
-        {
-            return derivedSlug;
-        }
-
-        var slug = EnsureUniqueCategorySlug(CreateCategorySlug(null, name, name), usedCategorySlugs);
-        derivedCategories[name] = slug;
-        return slug;
-    }
-
-    /// <summary>创建最终输出的 Post Category tree；配置树优先，文章中出现但未配置的 category 追加为根节点。</summary>
-    private static List<GraphPostCategory> BuildPostCategories(
-        IEnumerable<NormalizedPostCategory> configuredCategories,
-        IReadOnlyDictionary<string, string> derivedCategories,
-        IReadOnlyList<GraphPost> posts)
-    {
-        var counts = posts
-            .Where(post => !string.IsNullOrWhiteSpace(post.CategorySlug))
-            .GroupBy(post => post.CategorySlug!, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-        var result = configuredCategories.Select(node => ToGraphPostCategory(node, counts)).ToList();
-        foreach (var (name, slug) in derivedCategories.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
-        {
-            result.Add(new GraphPostCategory
+            // 先占用所有 slug，避免某个分类的显示名盖过另一个分类的稳定标识。
+            foreach (var node in flattened)
             {
-                Name = name,
-                Slug = slug,
-                SiteRelativeUrl = SiteUrlResolver.PostCategoryUrl(slug),
-                Count = counts.GetValueOrDefault(slug),
-            });
+                _lookup.Add(node.Slug, node.Slug);
+            }
+
+            foreach (var node in flattened)
+            {
+                _lookup.TryAdd(node.Name, node.Slug);
+            }
         }
 
-        return result;
+        public string? ResolveSlug(string? category)
+        {
+            if (string.IsNullOrWhiteSpace(category))
+            {
+                return null;
+            }
+
+            var name = category.Trim();
+            if (_lookup.TryGetValue(name, out var slug) || _derived.TryGetValue(name, out slug))
+            {
+                return slug;
+            }
+
+            slug = EnsureUniqueCategorySlug(CreateCategorySlug(null, name, name), _usedSlugs);
+            _derived.Add(name, slug);
+            return slug;
+        }
+
+        public List<GraphPostCategory> Build(IEnumerable<string?> slugs, Func<string, string> categoryUrl)
+        {
+            var counts = slugs.OfType<string>()
+                .CountBy(slug => slug, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
+
+            GraphPostCategory MapNode(NormalizedCategory node) => new()
+            {
+                Name = node.Name,
+                Slug = node.Slug,
+                LocalizedNames = node.LocalizedNames,
+                SiteRelativeUrl = categoryUrl(node.Slug),
+                Count = counts.GetValueOrDefault(node.Slug),
+                Children = node.Children.Select(MapNode).ToArray(),
+            };
+
+            return _configured.Select(MapNode)
+                .Concat(_derived.OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(entry => MapNode(new NormalizedCategory(entry.Key, entry.Value, null, []))))
+                .ToList();
+        }
     }
 
-    private static GraphPostCategory ToGraphPostCategory(
-        NormalizedPostCategory node,
-        IReadOnlyDictionary<string, int> counts)
-        => new()
-        {
-            Name = node.Name,
-            Slug = node.Slug,
-            SiteRelativeUrl = SiteUrlResolver.PostCategoryUrl(node.Slug),
-            Count = counts.GetValueOrDefault(node.Slug),
-            Children = node.Children.Select(child => ToGraphPostCategory(child, counts)).ToArray(),
-        };
-
-    private static IEnumerable<NormalizedPostCategory> FlattenPostCategories(IEnumerable<NormalizedPostCategory> nodes)
+    private static IEnumerable<NormalizedCategory> FlattenCategories(IEnumerable<NormalizedCategory> nodes)
     {
         foreach (var node in nodes)
         {
             yield return node;
-            foreach (var child in FlattenPostCategories(node.Children))
+            foreach (var child in FlattenCategories(node.Children))
             {
                 yield return child;
             }
@@ -393,6 +376,7 @@ public sealed class ContentGraphBuilder
                 Tags = doc.Frontmatter.Tags,
                 Links = doc.Frontmatter.Links,
                 SiteRelativeUrl = ApplyPrimaryUnprefixedUrlPolicy(baseUrl, language, primaryLanguage),
+                SourceRelativePath = doc.Location.RelativePath,
                 BodyMarkdown = rewrittenMarkdown,
                 BodyHtml = rewrittenHtml,
                 Excerpt = doc.Body.Excerpt,
@@ -418,7 +402,11 @@ public sealed class ContentGraphBuilder
     }
 
     private List<GraphWork> BuildWorks(
-        IReadOnlyList<WorkDocument> docs, ContentGraphOptions opts, MediaPathRewriter rewriter, string primaryLanguage)
+        IReadOnlyList<WorkDocument> docs,
+        ContentGraphOptions opts,
+        MediaPathRewriter rewriter,
+        CategoryTree categoryTree,
+        string primaryLanguage)
     {
         var list = new List<GraphWork>(docs.Count);
         foreach (var doc in docs)
@@ -459,12 +447,15 @@ public sealed class ContentGraphBuilder
                 Status = doc.Frontmatter.Status,
                 Role = doc.Frontmatter.Role,
                 Period = doc.Frontmatter.Period,
+                Category = doc.Frontmatter.Category,
+                CategorySlug = categoryTree.ResolveSlug(doc.Frontmatter.Category),
                 Cover = rewrittenCover,
                 Links = doc.Frontmatter.Links,
                 Stack = doc.Frontmatter.Stack,
                 Summary = doc.Frontmatter.Summary,
                 Featured = doc.Frontmatter.Featured,
                 SiteRelativeUrl = ApplyPrimaryUnprefixedUrlPolicy(baseUrl, language, primaryLanguage),
+                SourceRelativePath = doc.Location.RelativePath,
                 BodyMarkdown = rewrittenMarkdown,
                 BodyHtml = rewrittenHtml,
                 Excerpt = doc.Body.Excerpt,
@@ -582,6 +573,7 @@ public sealed class ContentGraphBuilder
                 Id = doc.Frontmatter.Id,
                 Year = doc.Year,
                 SiteRelativeUrl = SiteUrlResolver.NoteUrl(doc.Frontmatter.Id),
+                SourceRelativePath = doc.Location.RelativePath,
                 Status = doc.Frontmatter.Status,
                 PublishedAt = doc.Frontmatter.PublishedAt,
                 Tags = doc.Frontmatter.Tags,
@@ -687,14 +679,45 @@ public sealed class ContentGraphBuilder
         }
     }
 
-    private static void EnsureUniqueSiteUrls(IEnumerable<string> urls, string kind)
+    /// <summary>语言前缀和 Page slug 共享站点的顶级路径空间。</summary>
+    private static void EnsureTopLevelRoutes(
+        IEnumerable<GraphPage> pages,
+        IEnumerable<string> languages,
+        string primaryLanguage)
+    {
+        var prefixes = languages
+            .Where(language => !string.IsNullOrWhiteSpace(language))
+            .Select(language => language.Trim())
+            .Where(language => !string.Equals(language, primaryLanguage, StringComparison.OrdinalIgnoreCase))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var prefix in prefixes)
+        {
+            if (SiteUrlResolver.IsReservedTopLevelPageSlug(prefix))
+            {
+                throw new ContentGraphException($"语言前缀 '/{prefix}/' 与站点保留路径冲突。");
+            }
+        }
+
+        foreach (var page in pages)
+        {
+            // index 可以代表站点首页或语言首页，因此根据页面 slug 而非最终 URL 比较。
+            var segment = page.Slug.TrimStart('/').Split('/', 2)[0];
+            if (SiteUrlResolver.IsReservedTopLevelPageSlug(segment) || prefixes.Contains(segment))
+            {
+                throw new ContentGraphException($"页面 URL '{page.SiteRelativeUrl}' 与站点保留路径或语言前缀冲突。");
+            }
+        }
+    }
+
+    private static void EnsureUniqueSiteUrls(IEnumerable<string> urls)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var url in urls)
         {
             if (!seen.Add(url))
             {
-                throw new ContentGraphException($"{kind} URL '{url}' 重复。");
+                throw new ContentGraphException($"站点 URL '{url}' 重复。");
             }
         }
     }
@@ -724,10 +747,11 @@ public sealed class ContentGraphBuilder
     }
 
     /// <summary>Generator 内部使用的标准化 Category 节点。</summary>
-    private sealed record NormalizedPostCategory(
+    private sealed record NormalizedCategory(
         string Name,
         string Slug,
-        IReadOnlyList<NormalizedPostCategory> Children);
+        IReadOnlyDictionary<string, string>? LocalizedNames,
+        IReadOnlyList<NormalizedCategory> Children);
 }
 
 /// <summary>
@@ -749,4 +773,10 @@ public sealed record ContentGraphOptions
 
     /// <summary>外部注入的 Post Category tree；为空时按文章 frontmatter category 派生扁平 tree。</summary>
     public IReadOnlyList<BuildCategoryNode> PostCategories { get; init; } = [];
+
+    /// <summary>外部注入的作品分类树；为空时从作品的 category 派生。</summary>
+    public IReadOnlyList<BuildCategoryNode> WorkCategories { get; init; } = [];
+
+    /// <summary>站点启用的语言代码，用于占用尚无内容的语言前缀。</summary>
+    public IReadOnlyList<string> EnabledLanguages { get; init; } = [];
 }

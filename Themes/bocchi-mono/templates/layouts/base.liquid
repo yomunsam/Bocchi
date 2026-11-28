@@ -1,18 +1,19 @@
+{%- assign cjkUrl = theme.config.visual.cjkFontStylesheetUrl -%}{%- assign cjkOrigin = cjkUrl | url_origin -%}
 <!doctype html>
-<html lang="{{ localization.currentLanguage }}"{% if site.cjkFontStylesheetUrl != "" %} data-cjk-webfont{% endif %}>
+<html lang="{{ localization.currentLanguage }}"{% if cjkOrigin != "" %} data-cjk-webfont{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="{{ site.description }}">
-  <title>{{ page.fullTitle }}</title>
+  <title{% if fullTitleKey %} data-bocchi-i18n="{{ fullTitleKey }}"{% endif %}>{{ page.fullTitle }}</title>
   {% if page.canonicalUrl %}<link rel="canonical" href="{{ page.canonicalUrl }}">{% endif %}
   {% for alternate in page.alternates %}<link rel="alternate" hreflang="{{ alternate.hreflang }}" href="{{ alternate.href }}">{% endfor %}
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/assets/app.css">
-  {% if site.cjkFontStylesheetUrl != "" %}<link rel="preconnect" href="{{ site.cjkFontOrigin }}">
-  <link rel="stylesheet" href="{{ site.cjkFontStylesheetUrl }}" media="print" onload="this.media='all'">
-  <noscript><link rel="stylesheet" href="{{ site.cjkFontStylesheetUrl }}"></noscript>{% endif %}
-  <style>:root{--accent: {{ site.accentColor }};}</style>
+  {% if cjkOrigin != "" %}<link rel="preconnect" href="{{ cjkOrigin }}">
+  <link rel="stylesheet" href="{{ cjkUrl }}" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="{{ cjkUrl }}"></noscript>{% endif %}
+  <style>:root{--accent: {{ theme.config.visual.accentColor | safe_css_color: '#E85D3A' }};}</style>
 </head>
 <body{% if page.hasLanguageHrefs %} data-bocchi-page-hrefs="{{ page.languageHrefsJson }}"{% endif %}>
   <header class="topbar">
@@ -24,21 +25,22 @@
       <div class="top-actions">
         {% if site.enableSearch %}
         <details class="theme-search" data-bocchi-search>
-          <summary class="icon-button" aria-label="{{ text.searchLabel }}" title="{{ text.searchLabel }}">
+          <summary class="icon-button" data-bocchi-i18n-aria-label="theme.bocchi-mono.searchLabel" data-bocchi-i18n-title="theme.bocchi-mono.searchLabel" aria-label="{{ 'theme.bocchi-mono.searchLabel' | t }}" title="{{ 'theme.bocchi-mono.searchLabel' | t }}">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
           </summary>
           <div class="theme-search__panel" role="search">
             <label class="theme-search__label">
-              <span class="visually-hidden" data-bocchi-i18n="theme.bocchi-mono.searchLabel">{{ text.searchLabel }}</span>
+              <span class="visually-hidden" data-bocchi-i18n="theme.bocchi-mono.searchLabel">{{ 'theme.bocchi-mono.searchLabel' | t }}</span>
               <input type="search"
                      class="theme-search__input"
                      data-bocchi-search-input
-                     placeholder="{{ text.searchPlaceholder }}"
+                     data-bocchi-i18n-placeholder="theme.bocchi-mono.searchPlaceholder"
+                     placeholder="{{ 'theme.bocchi-mono.searchPlaceholder' | t }}"
                      autocomplete="off"
                      enterkeyhint="search" />
             </label>
             <div class="theme-search__results" data-bocchi-search-results hidden></div>
-            <p class="theme-search__empty" data-bocchi-search-empty hidden data-bocchi-i18n="theme.bocchi-mono.searchNoResults">{{ text.searchNoResults }}</p>
+            <p class="theme-search__empty" data-bocchi-search-empty hidden data-bocchi-i18n="theme.bocchi-mono.searchNoResults">{{ 'theme.bocchi-mono.searchNoResults' | t }}</p>
           </div>
         </details>
         {% endif %}
@@ -84,7 +86,7 @@
     <div class="row">
       <div class="footer-copy">
         <span class="footer-copy__copyright">{{ site.copyrightNotice }}</span>
-        <span class="footer-copy__built" data-bocchi-i18n="theme.bocchi-mono.colophonBuiltWith">{{ text.colophonBuiltWith }}</span>
+        <span class="footer-copy__built" data-bocchi-i18n="theme.bocchi-mono.colophonBuiltWith">{{ 'theme.bocchi-mono.colophonBuiltWith' | t }}</span>
       </div>
       <span class="footer-links"><a href="/feed.xml">RSS</a> · <a href="/sitemap.xml">Sitemap</a></span>
     </div>

@@ -1,7 +1,9 @@
 using Bocchi.HomeServer.Services;
 using Bocchi.Workspace;
 
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Bocchi.HomeServer.Tests;
 
@@ -47,6 +49,53 @@ public sealed class SiteProfileSettingsServiceTests : IClassFixture<IsolatedData
         var onDisk = await File.ReadAllTextAsync(siteYaml);
         onDisk.Should().Contain("title: Restored Site");
         onDisk.Should().NotContain("title: Bocchi");
+    }
+
+    [Fact]
+    public async Task ReloadFromWorkspaceIfValidAsync_RefreshesEditedYamlOnlyOnce()
+    {
+        using var temp = await StateTestDatabase.CreateAsync();
+        await new BocchiDataInitializer(temp.Layout).InitializeAsync();
+        await using var db = temp.CreateDbContext();
+        var service = new SiteProfileSettingsService(db, temp.Layout, TimeProvider.System,
+            NullLogger<SiteProfileSettingsService>.Instance);
+        await service.EnsureAsync();
+        const string edited = "formatVersion: 1\ntitle: External name\nlanguage: ja-JP\n";
+        await File.WriteAllTextAsync(temp.Layout.Workspace.SiteSettingsFile, edited);
+
+        await service.ReloadFromWorkspaceIfValidAsync();
+        var after = await db.SiteProfileSettings.AsNoTracking().SingleAsync();
+        after.SiteName.Should().Be("External name");
+        after.Language.Should().Be("ja-JP");
+        (await File.ReadAllTextAsync(temp.Layout.Workspace.SiteSettingsFile)).Should().Be(edited);
+
+        await service.ReloadFromWorkspaceIfValidAsync();
+        (await db.SiteProfileSettings.AsNoTracking().SingleAsync()).UpdatedAt.Should().Be(after.UpdatedAt);
+    }
+
+    [Theory]
+    [InlineData("title: Pending\nformatVersion: abc\n")]
+    [InlineData("title: Pending\nformatVersion: 0\n")]
+    [InlineData("title: Pending\nformatVersion: 99\n")]
+    [InlineData("title: Pending\nformatVersion: [\n")]
+    public async Task ReloadAndEnsure_InvalidSite_LeavesOriginalYamlAndProjection(string yaml)
+    {
+        using var temp = await StateTestDatabase.CreateAsync();
+        await new BocchiDataInitializer(temp.Layout).InitializeAsync();
+        await using var db = temp.CreateDbContext();
+        var service = new SiteProfileSettingsService(db, temp.Layout, TimeProvider.System,
+            NullLogger<SiteProfileSettingsService>.Instance);
+        await service.EnsureAsync();
+        var before = await db.SiteProfileSettings.AsNoTracking().SingleAsync();
+        await File.WriteAllTextAsync(temp.Layout.Workspace.SiteSettingsFile, yaml);
+
+        var reload = () => service.ReloadFromWorkspaceIfValidAsync();
+        var ensure = () => service.EnsureAsync();
+        await reload.Should().ThrowAsync<InvalidOperationException>();
+        await ensure.Should().ThrowAsync<InvalidOperationException>();
+
+        (await File.ReadAllTextAsync(temp.Layout.Workspace.SiteSettingsFile)).Should().Be(yaml);
+        (await db.SiteProfileSettings.AsNoTracking().SingleAsync()).Should().BeEquivalentTo(before);
     }
 
     [Fact]

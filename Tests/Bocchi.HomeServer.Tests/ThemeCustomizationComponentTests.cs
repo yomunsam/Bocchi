@@ -11,6 +11,101 @@ namespace Bocchi.HomeServer.Tests;
 /// <summary>ThemeCustomization 组件中不经过 HTTP 表单提交的交互逻辑回归测试。</summary>
 public sealed class ThemeCustomizationComponentTests
 {
+
+    [Theory]
+    [InlineData("""{"unknown":true}""")]
+    [InlineData("""{"key":"master","in":"yes"}""")]
+    [InlineData("{}")]
+    public async Task GetCustomizationAsync_InvalidVisibilityPreservesDiagnostic(string rule)
+    {
+        using var factory = new IsolatedDataRootWebApplicationFactory();
+        using var client = await factory.CreateAdminClientAsync();
+        using var scope = factory.Services.CreateScope();
+        var ct = TestContext.Current.CancellationToken;
+        await WriteThemeAsync(factory.DataRoot, "custom");
+        await File.WriteAllTextAsync(Path.Combine(factory.DataRoot, "themes", "custom", "config-schema.json"), $$"""
+            {"groups":[{"id":"g","title":"Test","fields":[
+              {"key":"child","title":"Child","type":"string","visibleWhen":{{rule}}}
+            ]}]}
+            """, ct);
+
+        var settings = scope.ServiceProvider.GetRequiredService<ThemeSettingsService>();
+        var view = await settings.GetCustomizationAsync("custom", ct);
+
+        view.Diagnostics.Should().Contain(item => item.IsBlocking && item.Code == "theme-config-schema-invalid");
+        view.Groups.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EnsureSyncedAsync_PrefersDiskAndRestoresMissingFiles()
+    {
+        using var factory = new IsolatedDataRootWebApplicationFactory();
+        using var client = await factory.CreateAdminClientAsync();
+        using var scope = factory.Services.CreateScope();
+        var settings = scope.ServiceProvider.GetRequiredService<ThemeSettingsService>();
+        var dir = Path.Combine(factory.DataRoot, "state", "theme-config");
+        var ct = TestContext.Current.CancellationToken;
+        const string databaseValue = """{"value":1}""";
+        const string diskValue = """{"value":2}""";
+        foreach (var id in new[] { "restore", "replace", "broken" })
+        {
+            await settings.SaveConfigurationAsync(id, databaseValue, ct);
+        }
+
+        File.Delete(Path.Combine(dir, "restore.json"));
+        await File.WriteAllTextAsync(Path.Combine(dir, "replace.json"), diskValue, ct);
+        await File.WriteAllTextAsync(Path.Combine(dir, "custom.json"), diskValue, ct);
+        await File.WriteAllTextAsync(Path.Combine(dir, "broken.json"), "[", ct);
+        await settings.EnsureSyncedAsync(ct);
+        (await settings.GetConfigurationAsync("custom", ct)).ConfigurationJson.Should().Be(diskValue);
+        (await settings.GetConfigurationAsync("replace", ct)).ConfigurationJson.Should().Be(diskValue);
+        (await settings.GetConfigurationAsync("broken", ct)).ConfigurationJson.Should().Be(databaseValue);
+        (await File.ReadAllTextAsync(Path.Combine(dir, "broken.json"), ct)).Should().Be("[");
+        (await File.ReadAllTextAsync(Path.Combine(dir, "restore.json"), ct)).Should().Be(databaseValue);
+    }
+
+    [Fact]
+    public async Task Visibility_RespondsToSwitchAndPreservesHiddenConfiguration()
+    {
+        using var factory = new IsolatedDataRootWebApplicationFactory();
+        using var client = await factory.CreateAdminClientAsync();
+        await WriteThemeAsync(factory.DataRoot, "custom");
+        await File.WriteAllTextAsync(Path.Combine(factory.DataRoot, "themes", "custom", "config-schema.json"),
+            """
+            {"groups":[{"id":"g","title":"Test","fields":[
+              {"key":"master","title":"Master","type":"boolean"},
+              {"key":"child","title":"Child","type":"string","visibleWhen":{"key":"master","equals":true}}
+            ]}]}
+            """, TestContext.Current.CancellationToken);
+        using var scope = factory.Services.CreateScope();
+        var settings = scope.ServiceProvider.GetRequiredService<ThemeSettingsService>();
+        await settings.SaveConfigurationAsync("custom", """{"child":"saved","master":false}""");
+        var component = CreateComponent(scope.ServiceProvider, new RecordingNavigationManager());
+        SetPrivateField(component, "_activeThemeId", "custom");
+        object? Invoke(string name, params object[] args)
+            => typeof(ThemeCustomization).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(component, args);
+        await (Task)Invoke("LoadCustomizationAsync")!;
+        // 检查实际渲染的 section，确保显隐条件接入了 Razor 的字段列表。
+        bool RendersChild()
+        {
+            using var builder = new Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder();
+            Invoke("BuildRenderTree", builder);
+            var frames = builder.GetFrames();
+            return frames.Array.Take(frames.Count).Any(frame =>
+                frame.FrameType == Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Element &&
+                Equals(frame.ElementKey, "child"));
+        }
+
+        RendersChild().Should().BeFalse();
+        Invoke("SetBooleanValue", "master", new ChangeEventArgs { Value = true });
+        RendersChild().Should().BeTrue();
+        Invoke("SetTextValue", "child", "unsaved");
+        Invoke("SetBooleanValue", "master", new ChangeEventArgs { Value = false });
+        RendersChild().Should().BeFalse();
+        await (Task)Invoke("SaveConfigChangesAsync")!;
+        (await settings.GetConfigurationAsync("custom")).ConfigurationJson.Should().Contain("saved").And.NotContain("unsaved");
+    }
+
     /// <summary>dirty guard 必须先于迁移扫描和配置重载，避免未保存缓冲被静默覆盖。</summary>
     [Fact]
     public async Task SwitchThemeAsync_DirtyEditsBlockThemeChange()

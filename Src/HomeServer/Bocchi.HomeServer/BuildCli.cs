@@ -1,7 +1,5 @@
 using Bocchi.Generator.Pipeline;
-using Bocchi.Generator.Sinks;
 using Bocchi.HomeServer.Build;
-using Bocchi.Workspace;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -53,10 +51,8 @@ public static partial class BuildCli
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
 
-        var layout = services.GetRequiredService<BocchiDataLayout>();
-        var pipeline = services.GetRequiredService<GeneratorPipeline>();
+        var orchestrator = services.GetRequiredService<BuildOrchestrator>();
         var logger = services.GetRequiredService<ILogger<BuildOrchestrator>>();
-        var sink = new FileSystemBuildSink(layout);
 
         var buildOptions = new BuildOptions
         {
@@ -65,8 +61,8 @@ public static partial class BuildCli
             IncludeDrafts = options.IncludeDrafts,
             DisableUpToDateShortCircuit = options.ForceRebuild,
         };
-        var result = await pipeline.RunAsync(
-            buildOptions, sink, options.ThemeId, BuildOrchestrator.ResolveBocchiVersion(), cancellationToken).ConfigureAwait(false);
+        var result = await orchestrator.RunFullBuildAsync(
+            buildOptions, options.ThemeId, cancellationToken).ConfigureAwait(false);
 
         BuildCliLog.Done(logger, result.Status, result.SessionId, result.Duration.TotalSeconds);
         return result.Status == BuildStatus.Failed ? 1 : 0;

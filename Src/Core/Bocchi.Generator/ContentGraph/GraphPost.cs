@@ -43,6 +43,9 @@ public sealed record GraphPost
     /// <summary>站点 URL（站点根相对，以 <c>/</c> 开头、以 <c>/</c> 结尾）。</summary>
     public required string SiteRelativeUrl { get; init; }
 
+    /// <summary>此版本对应的源文件相对 workspace 根目录的路径。</summary>
+    internal string? SourceRelativePath { get; init; }
+
     /// <summary>原始 Markdown 正文（媒体引用已被改写为站点路径）。</summary>
     public required string BodyMarkdown { get; init; }
 

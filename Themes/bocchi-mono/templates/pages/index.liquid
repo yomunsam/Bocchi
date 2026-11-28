@@ -1,22 +1,24 @@
+{% assign notesLimit = theme.config.home.recentNotes | default: 3 %}
+{% assign worksLimit = theme.config.home.featuredWorks | default: 4 %}
+{% assign postsLimit = theme.config.home.featuredPosts | default: 5 %}
 <section class="hero container">
   <div class="meta caption">01 — <span data-bocchi-i18n="menu.home">{{ page.title }}</span></div>
-  <h1 class="display" data-bocchi-i18n="{{ home.heroTitleKey }}"{% if home.heroTitleFormat %} data-bocchi-i18n-format="{{ home.heroTitleFormat }}"{% endif %}>{{ home.heroTitleHtml | html }}</h1>
-  <p class="hero-subtitle" data-bocchi-i18n="{{ home.heroSubtitleKey }}"{% if home.heroSubtitleFormat %} data-bocchi-i18n-format="{{ home.heroSubtitleFormat }}"{% endif %}>{{ home.heroSubtitleHtml | html }}</p>
-  {% if home.hasTags %}
-  <div class="meta-line">
-    {% for tag in home.tagSlots %}<span data-bocchi-i18n="{{ tag.i18nKey }}">{{ tag.label }}</span>{% endfor %}
+  <h1 class="display" data-bocchi-i18n="theme.config.home.heroTitle" data-bocchi-i18n-format="inlineColor">{{ theme.config.home.heroTitle | localize | inline_color }}</h1>
+  <p class="hero-subtitle" data-bocchi-i18n="theme.config.home.heroSubtitle" data-bocchi-i18n-format="inlineColor">{{ theme.config.home.heroSubtitle | localize | inline_color }}</p>
+  {% assign homeTags = theme.config.home.tags | localize %}
+  <div class="meta-line" data-bocchi-i18n-list="theme.config.home.tags"{% if homeTags.size == 0 %} hidden{% endif %}>
+    {% for tag in homeTags %}<span data-bocchi-i18n="theme.config.home.tags.{{ forloop.index0 }}">{{ tag }}</span>{% endfor %}
   </div>
-  {% endif %}
 </section>
 
 <section class="content py-96">
   <div class="between section-title-row">
-    <span class="caption">02 — <span data-bocchi-i18n="theme.bocchi-mono.homeSelectedWriting">{{ text.homeSelectedWriting }}</span></span>
-    <a href="/posts/" class="arrow-link"><span data-bocchi-i18n="theme.bocchi-mono.all">{{ text.all }}</span> <span class="arrow">→</span></a>
+    <span class="caption">02 — <span data-bocchi-i18n="theme.bocchi-mono.homeSelectedWriting">{{ 'theme.bocchi-mono.homeSelectedWriting' | t }}</span></span>
+    <a href="/posts/" class="arrow-link"><span data-bocchi-i18n="theme.bocchi-mono.all">{{ 'theme.bocchi-mono.all' | t }}</span> <span class="arrow">→</span></a>
   </div>
-  {% if hasFeaturedPosts %}
+  {% if hasPosts and postsLimit > 0 %}
   <div class="article-list">
-    {% for item in featuredPosts %}
+    {% for item in posts limit: postsLimit %}
     <a href="{{ item.url }}" class="row"{% if item.hasLanguageVariants %} data-bocchi-content-variants="{{ item.languageVariantsJson }}"{% endif %}>
       <span class="date" data-bocchi-content-year-month>{{ item.yearMonth }}</span>
       <span class="title" data-bocchi-content-title>{{ item.title }}</span>
@@ -26,18 +28,18 @@
     {% endfor %}
   </div>
   {% else %}
-  <div class="empty" data-bocchi-i18n="theme.bocchi-mono.emptyList">{{ text.emptyList }}</div>
+  <div class="empty" data-bocchi-i18n="theme.bocchi-mono.emptyList">{{ 'theme.bocchi-mono.emptyList' | t }}</div>
   {% endif %}
 </section>
 
 <section class="content py-96 section-divider">
   <div class="between section-title-row">
-    <span class="caption">03 — <span data-bocchi-i18n="theme.bocchi-mono.homeSelectedWork">{{ text.homeSelectedWork }}</span></span>
-    <a href="/works/" class="arrow-link"><span data-bocchi-i18n="theme.bocchi-mono.all">{{ text.all }}</span> <span class="arrow">→</span></a>
+    <span class="caption">03 — <span data-bocchi-i18n="theme.bocchi-mono.homeSelectedWork">{{ 'theme.bocchi-mono.homeSelectedWork' | t }}</span></span>
+    <a href="/works/" class="arrow-link"><span data-bocchi-i18n="theme.bocchi-mono.all">{{ 'theme.bocchi-mono.all' | t }}</span> <span class="arrow">→</span></a>
   </div>
-  {% if hasFeaturedWorks %}
+  {% if hasWorks and worksLimit > 0 %}
   <div class="proj-grid">
-    {% for item in featuredWorks %}
+    {% for item in works limit: worksLimit %}
     <article class="proj-card"{% if item.hasLanguageVariants %} data-bocchi-content-variants="{{ item.languageVariantsJson }}"{% endif %}>
       <div class="head"><h3><a href="{{ item.url }}" aria-label="{{ item.title }}" data-bocchi-content-link><span data-bocchi-content-title>{{ item.title }}</span></a></h3><span class="fig-num">{{ forloop.index }}</span></div>
       <p class="desc" data-bocchi-content-summary>{{ item.summary }}</p>
@@ -47,18 +49,18 @@
     {% endfor %}
   </div>
   {% else %}
-  <div class="empty" data-bocchi-i18n="theme.bocchi-mono.emptyList">{{ text.emptyList }}</div>
+  <div class="empty" data-bocchi-i18n="theme.bocchi-mono.emptyList">{{ 'theme.bocchi-mono.emptyList' | t }}</div>
   {% endif %}
 </section>
 
 <section class="content py-96 section-divider">
   <div class="between section-title-row">
-    <span class="caption">04 — <span data-bocchi-i18n="theme.bocchi-mono.homeRecentNotes">{{ text.homeRecentNotes }}</span></span>
-    <a href="/notes/" class="arrow-link"><span data-bocchi-i18n="theme.bocchi-mono.all">{{ text.all }}</span> <span class="arrow">→</span></a>
+    <span class="caption">04 — <span data-bocchi-i18n="theme.bocchi-mono.homeRecentNotes">{{ 'theme.bocchi-mono.homeRecentNotes' | t }}</span></span>
+    <a href="/notes/" class="arrow-link"><span data-bocchi-i18n="theme.bocchi-mono.all">{{ 'theme.bocchi-mono.all' | t }}</span> <span class="arrow">→</span></a>
   </div>
-  {% if hasRecentNotes %}
+  {% if hasNotes and notesLimit > 0 %}
   <div class="tw-list">
-    {% for item in recentNotes %}
+    {% for item in notes limit: notesLimit %}
     <article class="tw-item">
       <bocchi-time datetime="{{ item.isoDate }}" author-time-zone="{{ site.authorTimeZone }}"><time class="ts">{{ item.displayDateTime }}</time></bocchi-time>
       <div class="body">{{ item.html | html }}</div>
@@ -67,6 +69,6 @@
     {% endfor %}
   </div>
   {% else %}
-  <div class="empty" data-bocchi-i18n="theme.bocchi-mono.emptyList">{{ text.emptyList }}</div>
+  <div class="empty" data-bocchi-i18n="theme.bocchi-mono.emptyList">{{ 'theme.bocchi-mono.emptyList' | t }}</div>
   {% endif %}
 </section>

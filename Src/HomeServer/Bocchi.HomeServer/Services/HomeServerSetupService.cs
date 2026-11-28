@@ -19,6 +19,7 @@ public sealed class HomeServerSetupService
     private readonly SiteProfileSettingsService _siteProfile;
     private readonly LocalizationSettingsService _localization;
     private readonly CategoryTreeService _categories;
+    private readonly ThemeSettingsService _themes;
     private readonly DashboardGuideService _guides;
     private readonly DatabaseMigrator _migrator;
 
@@ -32,6 +33,7 @@ public sealed class HomeServerSetupService
         SiteProfileSettingsService siteProfile,
         LocalizationSettingsService localization,
         CategoryTreeService categories,
+        ThemeSettingsService themes,
         DashboardGuideService guides,
         DatabaseMigrator migrator)
     {
@@ -43,6 +45,7 @@ public sealed class HomeServerSetupService
         _siteProfile = siteProfile;
         _localization = localization;
         _categories = categories;
+        _themes = themes;
         _guides = guides;
         _migrator = migrator;
     }
@@ -57,6 +60,7 @@ public sealed class HomeServerSetupService
         await _siteProfile.EnsureAsync(cancellationToken).ConfigureAwait(false);
         await _localization.EnsureAsync(cancellationToken).ConfigureAwait(false);
         await _categories.EnsureAsync(cancellationToken).ConfigureAwait(false);
+        await _themes.EnsureSyncedAsync(cancellationToken).ConfigureAwait(false);
         await EnsureExternalProviderDefaultsAsync(cancellationToken).ConfigureAwait(false);
         await _guides.EnsureBuiltInAsync(cancellationToken).ConfigureAwait(false);
     }

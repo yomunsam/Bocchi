@@ -14,7 +14,7 @@ public static class DefaultThemeBundle
     public const string ThemeName = "Bocchi Mono";
 
     /// <summary>默认 Theme 版本；内置文件有变更时递增。</summary>
-    public const string ThemeVersion = "0.3.0";
+    public const string ThemeVersion = "0.4.0";
 
     /// <summary>存放「上次从内置包写入的文件哈希」的目录名，挂在 themes/ 下。</summary>
     public const string BundleHashesDirectoryName = ".bundle-hashes";
@@ -32,7 +32,7 @@ public static class DefaultThemeBundle
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(themesDirectory);
 
-        var themeRoot = Path.Combine(themesDirectory, ThemeId);
+        var themeRoot = Path.GetFullPath(Path.Combine(themesDirectory, ThemeId));
         Directory.CreateDirectory(themeRoot);
 
         var hashPath = ResolveHashManifestPath(themesDirectory);
@@ -91,8 +91,61 @@ public static class DefaultThemeBundle
             next[relativePath] = lastBundledHash;
         }
 
+        // 旧清单可能来自备份，只处理主题目录中普通的相对路径。
+        var currentPaths = next.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var (relativePath, previousHash) in previous)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (currentPaths.Contains(relativePath) || !TryGetObsoleteFile(themeRoot, relativePath, out var destination))
+            {
+                continue;
+            }
+
+            var hash = await HashFileAsync(destination, cancellationToken).ConfigureAwait(false);
+            if (!string.Equals(hash, previousHash, StringComparison.Ordinal))
+            {
+                edited.Add(relativePath);
+                next[relativePath] = previousHash;
+                continue;
+            }
+
+            File.Delete(destination);
+            var directory = Path.GetDirectoryName(destination)!;
+            while (directory != themeRoot && !Directory.EnumerateFileSystemEntries(directory).Any())
+            {
+                Directory.Delete(directory);
+                directory = Path.GetDirectoryName(directory)!;
+            }
+        }
+
         await WriteHashManifestAsync(hashPath, next, cancellationToken).ConfigureAwait(false);
         return edited;
+    }
+
+    private static bool TryGetObsoleteFile(string root, string relativePath, out string destination)
+    {
+        destination = root;
+        if (new DirectoryInfo(root).LinkTarget is not null || Path.IsPathRooted(relativePath))
+        {
+            return false;
+        }
+
+        foreach (var part in relativePath.Split('/'))
+        {
+            if (part is "" or "." or ".." || part.Contains('\\') || part.Contains(':') ||
+                part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                return false;
+            }
+
+            destination = Path.Combine(destination, part);
+            if (new FileInfo(destination).LinkTarget is not null)
+            {
+                return false;
+            }
+        }
+
+        return File.Exists(destination);
     }
 
     /// <summary>哈希清单路径：&lt;themes&gt;/.bundle-hashes/bocchi-mono.json。</summary>

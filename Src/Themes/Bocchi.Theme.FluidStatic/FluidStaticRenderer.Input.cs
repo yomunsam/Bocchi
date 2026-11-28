@@ -4,16 +4,19 @@ using Bocchi.GeneratorContract;
 
 namespace Bocchi.Theme.FluidStatic;
 
-/// <summary>默认静态 Theme renderer 的 Theme Contract 输入读取与 schema 文本格式解析。</summary>
+/// <summary>默认静态 Theme renderer 的 Theme Contract 输入读取与 schema 多语言字段解析。</summary>
 public sealed partial class FluidStaticRenderer
 {
-    /// <summary>读取所有 M5 默认 Theme 需要的 Theme Contract 输入。</summary>
+    /// <summary>读取静态渲染需要的 Theme Contract 输入。</summary>
     private static async Task<ThemeInputSet> ReadInputAsync(string inputDirectory, CancellationToken cancellationToken)
     {
         return new ThemeInputSet(
             await ReadDataAsync(inputDirectory, "theme-context.json", cancellationToken).ConfigureAwait(false),
             ReadNavigationItems(await ReadDataAsync(inputDirectory, "navigation.json", cancellationToken).ConfigureAwait(false)),
             await ReadArrayAsync(inputDirectory, "post-categories.json", cancellationToken).ConfigureAwait(false),
+            File.Exists(Path.Combine(inputDirectory, "work-categories.json"))
+                ? await ReadArrayAsync(inputDirectory, "work-categories.json", cancellationToken).ConfigureAwait(false)
+                : [],
             await ReadArrayAsync(inputDirectory, "posts.json", cancellationToken).ConfigureAwait(false),
             await ReadArrayAsync(inputDirectory, "pages.json", cancellationToken).ConfigureAwait(false),
             await ReadArrayAsync(inputDirectory, "works.json", cancellationToken).ConfigureAwait(false),
@@ -56,8 +59,8 @@ public sealed partial class FluidStaticRenderer
         return data.EnumerateArray().Select(item => item.Clone()).ToArray();
     }
 
-    /// <summary>读取 Theme schema 中声明的可控文本格式；缺失或未知格式都会回退为 plain。</summary>
-    private static async Task<IReadOnlyDictionary<string, string>> ReadConfigTextFormatsAsync(
+    /// <summary>仅导出当前 schema 声明的多语言字段；各语言列表的缺位保留为空。</summary>
+    private static async Task<IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>> ReadConfigTextAsync(
         string themeRoot,
         JsonElement context,
         CancellationToken cancellationToken)
@@ -65,16 +68,16 @@ public sealed partial class FluidStaticRenderer
         var schema = await TryReadConfigSchemaAsync(themeRoot, cancellationToken).ConfigureAwait(false);
         if (schema is null)
         {
-            return new Dictionary<string, string>(StringComparer.Ordinal);
+            return new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         }
 
         using var document = JsonDocument.Parse(schema);
         if (!document.RootElement.TryGetProperty("groups", out var groups) || groups.ValueKind != JsonValueKind.Array)
         {
-            return new Dictionary<string, string>(StringComparer.Ordinal);
+            return new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         }
 
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var result = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         foreach (var group in groups.EnumerateArray().Where(group => group.ValueKind == JsonValueKind.Object))
         {
             if (!group.TryGetProperty("fields", out var fields) || fields.ValueKind != JsonValueKind.Array)
@@ -85,13 +88,23 @@ public sealed partial class FluidStaticRenderer
             foreach (var field in fields.EnumerateArray().Where(field => field.ValueKind == JsonValueKind.Object))
             {
                 var key = GetString(field, "key");
-                var type = GetString(field, "type");
-                var format = FluidStaticInlineTextRenderer.NormalizeFormat(GetString(field, "textFormat"));
-                if (!string.IsNullOrWhiteSpace(key) &&
-                    IsTextFormatEligibleField(type) &&
-                    FluidStaticInlineTextRenderer.IsInlineColorFormat(format))
+                if (string.IsNullOrWhiteSpace(key)) continue;
+                var path = new[] { "theme", "config" }.Concat(key.Split('.')).ToArray();
+                var clientKey = $"theme.config.{key}";
+                switch (GetString(field, "type"))
                 {
-                    result[key.Trim()] = format;
+                    case "localizedText":
+                        result[clientKey] = ReadLocalizedTextConfig(context, path);
+                        break;
+                    case "localizedTextList":
+                        var lists = ReadLocalizedTextListConfig(context, path);
+                        var count = lists.Values.Select(list => list.Length).DefaultIfEmpty().Max();
+                        for (var index = 0; index < count; index++)
+                        {
+                            result[$"{clientKey}.{index}"] = lists.ToDictionary(pair => pair.Key,
+                                pair => pair.Value.ElementAtOrDefault(index) ?? string.Empty, StringComparer.OrdinalIgnoreCase);
+                        }
+                        break;
                 }
             }
         }
@@ -99,7 +112,7 @@ public sealed partial class FluidStaticRenderer
         return result;
     }
 
-    /// <summary>读取当前 Theme 自己的可选 schema；缺失时按无格式声明处理。</summary>
+    /// <summary>读取当前 Theme 自己的可选 schema；缺失时不导出配置字段。</summary>
     private static async Task<string?> TryReadConfigSchemaAsync(
         string themeRoot,
         CancellationToken cancellationToken)
@@ -112,11 +125,6 @@ public sealed partial class FluidStaticRenderer
 
         return null;
     }
-
-    /// <summary>判断字段类型是否允许声明 inline 文本格式。</summary>
-    private static bool IsTextFormatEligibleField(string type)
-        => string.Equals(type, "string", StringComparison.Ordinal)
-            || string.Equals(type, "localizedText", StringComparison.Ordinal);
 
     /// <summary>读取 navigation.json 的 items 数组；无菜单时返回空数组。</summary>
     private static JsonElement[] ReadNavigationItems(JsonElement navigationData)

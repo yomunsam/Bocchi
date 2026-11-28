@@ -108,6 +108,7 @@ public sealed class WorkLoader
             Status = status,
             Role = role,
             Period = period,
+            Category = YamlAccess.GetString(mapping, "category"),
             Cover = cover,
             Links = links,
             Stack = stack,

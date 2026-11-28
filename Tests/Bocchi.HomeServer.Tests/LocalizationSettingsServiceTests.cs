@@ -216,27 +216,73 @@ public sealed class LocalizationSettingsServiceTests
     }
 
     [Fact]
-    public async Task GetBuildLocalizationOptionsAsync_BadFile_Refuses()
+    public async Task GetBuildLocalizationOptionsAsync_RefreshesEditedYamlAndPreservesSiteFields()
     {
         await using var harness = await CreateHarnessAsync();
-        await File.WriteAllTextAsync(harness.Layout.Workspace.LocalizationFile, "primaryLanguage: [\n");
+        await harness.Localization.EnsureAsync();
+        var cs = harness.Layout.Workspace;
+        await File.WriteAllTextAsync(cs.SiteSettingsFile, """
+            formatVersion: 1
+            title: Edited outside Bocchi
+            language: zh-CN
+            description: Keep this editing
+            customField: keep
+            """);
+        await File.WriteAllTextAsync(cs.LocalizationFile, """
+            primaryLanguage: ja-JP
+            enabledLanguages: []
+            commonTextOverrides:
+              menu.home:
+                ja-JP: ホーム
+            """);
 
-        var primary = LocalizationSettingsService.BuiltInLanguages.First(x => x.Code == "zh-CN");
-        harness.Db.LocalizationSettings.Add(new LocalizationSettingsRecord
-        {
-            Id = 1,
-            PrimaryLanguage = "zh-CN",
-            EnabledLanguagesJson = System.Text.Json.JsonSerializer.Serialize(new[] { primary }),
-            CustomLanguagesJson = "[]",
-            CommonTextOverridesJson = "{}",
-            UrlPolicy = LocalizationSettingsService.PrimaryUnprefixedUrlPolicy,
-            UpdatedAt = DateTimeOffset.UtcNow,
-        });
-        await harness.Db.SaveChangesAsync();
+        var snapshot = await harness.Localization.GetBuildLocalizationOptionsAsync();
 
-        var act = async () => await harness.Localization.GetBuildLocalizationOptionsAsync();
+        snapshot.PrimaryLanguage.Should().Be("ja-JP");
+        snapshot.EnabledLanguages.Select(x => x.Code).Should().Equal("ja-JP");
+        snapshot.Text["menu.home"]["ja-JP"].Should().Be("ホーム");
+        var site = await harness.Db.SiteProfileSettings.AsNoTracking().SingleAsync();
+        site.SiteName.Should().Be("Edited outside Bocchi");
+        site.Description.Should().Be("Keep this editing");
+        site.Language.Should().Be("ja-JP");
+        var localization = await harness.Db.LocalizationSettings.AsNoTracking().SingleAsync();
+        localization.PrimaryLanguage.Should().Be("ja-JP");
+        localization.EnabledLanguagesJson.Should().Contain("ja-JP");
+        (await File.ReadAllLinesAsync(cs.SiteSettingsFile)).Should().Contain(
+            ["title: Edited outside Bocchi", "description: Keep this editing", "customField: keep", "language: ja-JP"]);
+        (await File.ReadAllTextAsync(cs.LocalizationFile)).Should().Contain("code: ja-JP");
+
+        var sentinel = new DateTime(2026, 6, 20, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(cs.SiteSettingsFile, sentinel);
+        File.SetLastWriteTimeUtc(cs.LocalizationFile, sentinel);
+
+        await harness.Localization.GetBuildLocalizationOptionsAsync();
+
+        File.GetLastWriteTimeUtc(cs.SiteSettingsFile).Should().Be(sentinel);
+        File.GetLastWriteTimeUtc(cs.LocalizationFile).Should().Be(sentinel);
+        (await harness.Db.SiteProfileSettings.AsNoTracking().SingleAsync()).UpdatedAt.Should().Be(site.UpdatedAt);
+        (await harness.Db.LocalizationSettings.AsNoTracking().SingleAsync()).UpdatedAt.Should().Be(localization.UpdatedAt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetBuildLocalizationOptionsAsync_InvalidWorkspace_Refuses(bool futureFormat)
+    {
+        await using var harness = await CreateHarnessAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await harness.Localization.EnsureAsync(ct);
+        var workspace = harness.Layout.Workspace;
+        var path = futureFormat ? workspace.SiteSettingsFile : workspace.LocalizationFile;
+        var invalid = futureFormat ? "title: Future\nformatVersion: 99\n" : "primaryLanguage: [\n";
+        var current = await harness.Db.LocalizationSettings.AsNoTracking().SingleAsync(ct);
+        await File.WriteAllTextAsync(path, invalid, ct);
+
+        var act = () => harness.Localization.GetBuildLocalizationOptionsAsync(ct);
         await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*localization.yaml*拒绝构建*");
+            .WithMessage(futureFormat ? "*formatVersion=99*" : "*localization.yaml*拒绝构建*");
+        (await File.ReadAllTextAsync(path, ct)).Should().Be(invalid);
+        (await harness.Db.LocalizationSettings.AsNoTracking().SingleAsync(ct)).Should().BeEquivalentTo(current);
     }
 
     [Fact]

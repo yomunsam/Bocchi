@@ -190,22 +190,65 @@ public sealed class CategoryTreeServiceTests
     }
 
     [Fact]
-    public async Task GetBuildPostCategoriesAsync_BadFile_Refuses()
+    public async Task GetBuildCategoriesAsync_RefreshesBothScopesAndKeepsNormalizedIds()
     {
         await using var harness = await CreateHarnessAsync();
-        await File.WriteAllTextAsync(harness.Layout.Workspace.CategoriesFile, "trees: not-a-sequence\n");
+        await harness.Service.EnsureAsync();
+        var path = harness.Layout.Workspace.CategoriesFile;
+        await File.WriteAllTextAsync(path, """
+            trees:
+              - scope: Post
+                roots:
+                  - name: Notes
+                    slug: notes
+              - scope: Work
+                roots:
+                  - name: Projects
+                    slug: projects
+                    localizedNames:
+                      ja-JP: 作品
+            """);
 
-        harness.Db.CategoryTrees.Add(new CategoryTreeRecord
-        {
-            Scope = "Post",
-            TreeJson = """[{"id":"stale","name":"旧树","slug":"stale","children":[]}]""",
-            UpdatedAt = DateTimeOffset.UtcNow,
-        });
-        await harness.Db.SaveChangesAsync();
+        var posts = await harness.Service.GetBuildPostCategoriesAsync();
+        var sentinel = new DateTime(2026, 6, 20, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, sentinel);
+        var expected = await harness.Db.CategoryTrees.AsNoTracking().OrderBy(x => x.Scope).ToListAsync();
+        var works = await harness.Service.GetBuildWorkCategoriesAsync();
 
-        var act = async () => await harness.Service.GetBuildPostCategoriesAsync();
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*categories.yaml*拒绝构建*");
+        posts.Should().ContainSingle(node => node.Slug == "notes");
+        works.Should().ContainSingle(node => node.Slug == "projects");
+        works[0].LocalizedNames!["ja-JP"].Should().Be("作品");
+        var postProjection = await harness.Service.GetAsync(ContentKind.Post);
+        var workProjection = await harness.Service.GetAsync(ContentKind.Work);
+        postProjection.Roots.Single().Id.Should().Be(posts[0].Id);
+        workProjection.Roots.Single().Id.Should().Be(works[0].Id);
+        workProjection.Roots.Single().LocalizedNames!["ja-JP"].Should().Be("作品");
+        File.GetLastWriteTimeUtc(path).Should().Be(sentinel);
+        (await harness.Db.CategoryTrees.AsNoTracking().OrderBy(x => x.Scope).ToListAsync())
+            .Should().BeEquivalentTo(expected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetBuildCategoriesAsync_InvalidWorkspace_Refuses(bool futureFormat)
+    {
+        await using var harness = await CreateHarnessAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        await harness.Service.SaveAsync(ContentKind.Post, [new CategoryTreeNode("stale", "旧树", "stale", [])], ct);
+        var workspace = harness.Layout.Workspace;
+        var path = futureFormat ? workspace.SiteSettingsFile : workspace.CategoriesFile;
+        var invalid = futureFormat ? "title: Future\nformatVersion: 99\n" : "trees: not-a-sequence\n";
+        await File.WriteAllTextAsync(path, invalid, ct);
+        var message = futureFormat ? "*formatVersion=99*" : "*categories.yaml*拒绝构建*";
+
+        var buildPosts = () => harness.Service.GetBuildPostCategoriesAsync(ct);
+        var buildWorks = () => harness.Service.GetBuildWorkCategoriesAsync(ct);
+        await buildPosts.Should().ThrowAsync<InvalidOperationException>().WithMessage(message);
+        await buildWorks.Should().ThrowAsync<InvalidOperationException>().WithMessage(message);
+        (await File.ReadAllTextAsync(path, ct)).Should().Be(invalid);
+        (await harness.Service.GetAsync(ContentKind.Post, ct)).Roots.Should().ContainSingle(node => node.Slug == "stale");
     }
 
     [Fact]

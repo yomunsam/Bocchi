@@ -72,8 +72,7 @@ public static class WorkspaceFormatVersion
                 return false;
             }
 
-            formatVersion = ReadFormatVersion(root);
-            return true;
+            return TryReadFormatVersion(root, out formatVersion);
         }
         catch (YamlException)
         {
@@ -81,20 +80,24 @@ public static class WorkspaceFormatVersion
         }
     }
 
-    /// <summary>从已解析的 mapping 读取；缺字段时返回 <see cref="DefaultWhenMissing"/>。</summary>
-    public static int ReadFormatVersion(YamlMappingNode root)
+    /// <summary>缺字段或标量值留空时使用缺省版本；其余值必须是正整数。</summary>
+    public static bool TryReadFormatVersion(YamlMappingNode root, out int formatVersion)
     {
         ArgumentNullException.ThrowIfNull(root);
-        var key = new YamlScalarNode("formatVersion");
-        if (!root.Children.TryGetValue(key, out var node) || node is not YamlScalarNode scalar
-            || string.IsNullOrWhiteSpace(scalar.Value))
+        formatVersion = DefaultWhenMissing;
+        if (!root.Children.TryGetValue(new YamlScalarNode("formatVersion"), out var node))
         {
-            return DefaultWhenMissing;
+            return true;
         }
 
-        return int.TryParse(scalar.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
-            ? value
-            : DefaultWhenMissing;
+        if (node is not YamlScalarNode scalar)
+        {
+            return false;
+        }
+
+        return string.IsNullOrWhiteSpace(scalar.Value)
+            || (int.TryParse(scalar.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out formatVersion)
+                && formatVersion > 0);
     }
 
     /// <summary>
@@ -116,17 +119,10 @@ public static class WorkspaceFormatVersion
     /// </summary>
     public static void EnsureExistingFileAllowsWrite(string siteYamlPath)
     {
-        if (string.IsNullOrWhiteSpace(siteYamlPath)
-            || !File.Exists(siteYamlPath)
-            || new FileInfo(siteYamlPath).Length == 0)
-        {
-            return;
-        }
-
         if (!TryReadFromFile(siteYamlPath, out var formatVersion))
         {
             throw new InvalidOperationException(
-                "无法解析 site.yaml 的 formatVersion，拒绝写入以免破坏 workspace。");
+                "无法解析 site.yaml 的 formatVersion（须为正整数），拒绝写入与灌库。");
         }
 
         ThrowIfNewerThanCurrent(formatVersion);

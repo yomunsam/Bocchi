@@ -11,6 +11,23 @@ namespace Bocchi.Generator.Tests;
 /// <summary>ThemePackageService 的 zip inspection、安装和更新回滚契约测试。</summary>
 public sealed class ThemePackageServiceTests
 {
+
+    [Theory]
+    [InlineData("1.0", true)]
+    [InlineData("2.0", false)]
+    public async Task InspectZipAsync_ChecksSchemaVersion(string version, bool accepted)
+    {
+        using var temp = new TempPackageDataRoot();
+        var zip = Path.Combine(temp.Root, "schema.zip");
+        await WriteThemeZipAsync(zip, "custom", "1.0.0", extraEntries: [("config-schema.json", $$"""{"schemaVersion":"{{version}}"}""")]);
+        var inspection = await CreateService(temp.Layout).InspectZipAsync(zip);
+        inspection.IsInstallable.Should().Be(accepted);
+        if (!accepted)
+        {
+            inspection.Diagnostics.Should().Contain(item => item.Code == "theme-config-schema-version-unsupported");
+        }
+    }
+
     /// <summary>zip 根目录直接包含 theme.json 时，应识别出可安装的 fluid-static Theme。</summary>
     [Fact]
     public async Task InspectZipAsync_RootThemeZipRecognizesFluidStaticTheme()

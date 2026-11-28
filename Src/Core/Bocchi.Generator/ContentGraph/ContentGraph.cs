@@ -16,6 +16,9 @@ public sealed record ContentGraph
 
     public IReadOnlyList<GraphWork> Works { get; init; } = [];
 
+    /// <summary>作品分类树，包含稳定 slug、URL 和计数。</summary>
+    public IReadOnlyList<GraphPostCategory> WorkCategories { get; init; } = [];
+
     public IReadOnlyList<GraphNote> Notes { get; init; } = [];
 
     public IReadOnlyList<GraphFriend> Friends { get; init; } = [];

@@ -10,6 +10,33 @@ namespace Bocchi.Generator.Tests;
 /// <summary>ThemeResolver 统一 Theme 来源解析的核心契约测试。</summary>
 public sealed class ThemeResolverTests
 {
+
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("""{"key":"master","in":"yes"}""", false)]
+    [InlineData("""{"all":[{"key":"master","equals":true},{"any":[{"key":"mode","notEquals":2},{"key":"mode","in":[1,3]}]}]}""", true)]
+    [InlineData("deep", false)]
+    public async Task ResolveThemeAsync_ChecksVisibilityRules(string rule, bool available)
+    {
+        using var temp = new TempThemeDataRoot();
+        var root = Path.Combine(temp.Layout.ThemesDirectory, "custom");
+        await WriteThemeAsync(root, "custom", "1.0.0");
+        if (rule == "deep")
+        {
+            rule = Enumerable.Range(0, 10).Aggregate("""{"key":"master","equals":true}""", (nested, _) => $$"""{"all":[{{nested}}]}""");
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(root, "config-schema.json"), $$"""
+            {"groups":[{"id":"g","title":"G","fields":[{"key":"child","title":"Child","type":"string","visibleWhen":{{rule}}}]}]}
+            """, TestContext.Current.CancellationToken);
+        var result = await CreateResolver(temp.Layout).ResolveThemeAsync("custom");
+        (result.Theme is not null).Should().Be(available);
+        if (!available)
+        {
+            result.Diagnostics.Should().Contain(item => item.Code == "theme-config-schema-invalid" && item.IsBlocking);
+        }
+    }
+
     /// <summary>默认 Theme 应由 Resolver 物化，同时普通 installed Theme 应进入可用 Catalog。</summary>
     [Fact]
     public async Task ListAvailableThemesAsync_MaterializesBocchiMonoAndInstalledTheme()

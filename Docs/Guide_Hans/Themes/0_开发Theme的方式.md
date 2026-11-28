@@ -140,7 +140,35 @@ Fluid Static v1 要求 Theme 自己提供以下完整模板，缺失时构建会
 
 公共模板模型包含 `site`、`theme`、`runtime`、`page`、`navigation`、`localization` 和内容页对应的数据。`theme.id/name/version` 来自当前 manifest，`theme.config` 暴露当前 Theme 的完整有效配置。
 
-Fluid Static 提供两个 filter：`html` 只用于 Generator 已确认可信的正文 HTML，普通 Theme 文案不要通过它绕过 escaping；`t` 按当前语言解析一个 i18n key。每次构建还会输出 `/_bocchi/fluid-static-v1.js`，模板通过 `{{ runtime.scriptUrl }}` 加载它，以获得语言、appearance、导航和 `bocchi-time` 协议行为。
+首页可以遍历完整的 `posts`、`works`、`notes`、`friends`、`postCategories` 和 `workCategories`。例如，`{% for item in posts limit: theme.config.home.featuredPosts %}` 由模板决定展示数量。文章和作品分类分别复用 `posts.liquid` 和 `works.liquid`，列表条目位于 `items`。
+
+文章详情的 `item.time` 包含 `publishedAtIso`、`displayDateTime`、`updatedAtIso`、`displayUpdatedAt`、`hasUpdatedAt`、`utcOffsetLabel`、`authorTimeZone`。模板可用 `written`、`updated` 两个时间对象选择显示值。传给 `bocchi-time` 的 `data-bocchi-time` 使用 `item.time.payloadJson`，`data-bocchi-time-kind` 选择 `written` 或 `updated`，`data-bocchi-time-zone="ianaTimeZone"` 显示时区名称，默认显示 UTC 偏移。
+
+| Filter | 用法 |
+| --- | --- |
+| `t` | `{{ 'theme.my-theme.search' \| t }}` 读取当前语言的文案。 |
+| `html` | 输出 Generator 已确认可信的正文 HTML。 |
+| `localize` | 从多语言字典选择当前语言、主要语言、启用语言或首个可用值。单值字符串直接返回，列表可直接遍历。 |
+| `inline_color` | 支持 `[color=accent]` 和十六进制色值标记，自动转义普通 HTML。 |
+| `safe_css_color` | 只允许 `#RGB` 和 `#RRGGBB`。可传入安全的备用色，默认 `#E85D3A`。 |
+| `url_origin` | 从 HTTPS 绝对网址取出来源（含非默认端口），无效网址返回空串。模板应先检查来源，再输出原始网址。 |
+
+每次构建都会输出 `/_bocchi/fluid-static-v1.js`。在布局中加载 `{{ runtime.scriptUrl }}`，并用 `<script type="application/json" id="bocchi-i18n-data">{{ localization.textJson | html }}</script>` 提供当前主题的语言包。
+
+Schema 中的 `localizedText` 字段会自动注册为 `theme.config.<字段键>`。例如，标题可以写成：
+
+```liquid
+<h1 data-bocchi-i18n="theme.config.hero.headline" data-bocchi-i18n-format="inlineColor">{{ theme.config.hero.headline | localize | inline_color }}</h1>
+```
+
+`localizedTextList` 使用从零开始的编号，如 `theme.config.hero.tags.0`。若各语言条数不同，使用列表容器让浏览器切换语言时增减标签：
+
+```liquid
+{% assign tags = theme.config.hero.tags | localize %}
+<div data-bocchi-i18n-list="theme.config.hero.tags">
+  {% for tag in tags %}<span data-bocchi-i18n="theme.config.hero.tags.{{ forloop.index0 }}">{{ tag }}</span>{% endfor %}
+</div>
+```
 
 ## 资源规则
 

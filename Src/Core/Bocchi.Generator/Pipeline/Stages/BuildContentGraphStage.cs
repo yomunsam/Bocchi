@@ -34,11 +34,13 @@ public sealed class BuildContentGraphStage : IBuildStage
             FailOnContentError = session.Options.FailOnContentError,
             FriendsDirectoryAbsolute = _layout.Workspace.FriendsDirectory,
             PostCategories = session.Options.PostCategories,
+            WorkCategories = session.Options.WorkCategories,
+            EnabledLanguages = session.Options.Localization?.EnabledLanguages.Select(language => language.Code).ToArray() ?? [],
         };
         var graph = _builder.Build(session.Scan, options);
         session.Graph = graph;
         session.Log(Name, BuildLogLevel.Info,
-            $"内容图：posts={graph.Posts.Count}, postCategories={graph.PostCategories.Count}, pages={graph.Pages.Count}, works={graph.Works.Count}, notes={graph.Notes.Count}, friends={graph.Friends.Count}, media={graph.MediaAssets.Count}.");
+            $"内容图：posts={graph.Posts.Count}, postCategories={graph.PostCategories.Count}, pages={graph.Pages.Count}, works={graph.Works.Count}, workCategories={graph.WorkCategories.Count}, notes={graph.Notes.Count}, friends={graph.Friends.Count}, media={graph.MediaAssets.Count}.");
         return Task.FromResult(true);
     }
 }

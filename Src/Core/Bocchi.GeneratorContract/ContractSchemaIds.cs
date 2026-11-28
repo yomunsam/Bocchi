@@ -14,6 +14,9 @@ public static class ContractSchemaIds
     public const string Site = Base + "site.json";
     public const string Navigation = Base + "navigation.json";
     public const string PostCategories = Base + "post-categories.json";
+
+    /// <summary>作品分类树输入的契约标识。</summary>
+    public const string WorkCategories = Base + "work-categories.json";
     public const string Posts = Base + "posts.json";
     public const string Pages = Base + "pages.json";
     public const string Works = Base + "works.json";

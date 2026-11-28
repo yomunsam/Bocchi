@@ -11,6 +11,18 @@ namespace Bocchi.Generator.ContentGraph;
 /// </remarks>
 public static class SiteUrlResolver
 {
+    /// <summary>站点固定路由、文件名与服务器保留的顶层路径。</summary>
+    private static readonly HashSet<string> ReservedTopLevelPageSlugs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "account", "admin", "api", "assets", "friends", "healthz", "media", "notes", "posts", "setup", "works",
+        "_bocchi", "_content", "_framework", "search", "404", "feed.xml", "sitemap.xml", "robots.txt", "search-index.json",
+        ".well-known", ".nojekyll", "index.html", "404.html",
+    };
+
+    /// <summary>判断路径段是否与站点固定路由或文件名冲突。</summary>
+    public static bool IsReservedTopLevelPageSlug(string? slug)
+        => slug is not null && ReservedTopLevelPageSlugs.Contains(slug.Trim());
+
     /// <summary>文章详情页：<c>/posts/{year}/{slug}/</c>。</summary>
     public static string PostUrl(string year, string slug)
     {
@@ -58,6 +70,13 @@ public static class SiteUrlResolver
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(slug);
         return string.Format(CultureInfo.InvariantCulture, "/posts/categories/{0}/", slug);
+    }
+
+    /// <summary>作品分类列表页：<c>/works/categories/{slug}/</c>。</summary>
+    public static string WorkCategoryUrl(string slug)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(slug);
+        return string.Format(CultureInfo.InvariantCulture, "/works/categories/{0}/", slug);
     }
 
     /// <summary>把站点根相对路径与 <paramref name="baseUrl"/> 拼成绝对 URL。</summary>

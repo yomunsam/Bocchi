@@ -95,6 +95,124 @@ public sealed class FluidStaticRendererTests
         html.Should().Contain("cozy|Cozy|2.3.4|Cozy card");
     }
 
+    /// <summary>独立第三方主题能使用自定义字段、安全过滤器和不同长度的语言列表。</summary>
+    [Fact]
+    public async Task RenderAsync_RendersIndependentSchemaDrivenThemeAndWorkCategory()
+    {
+        var manifest = CreateManifest("custom-demo", "Demo", "1.0");
+        var context = CreateThemeContext(themeId: manifest.Id, includeEnglish: true,
+            themeI18nKeys: [CreateThemeI18nKey("theme.custom-demo.intro", ("en-US", "Demo intro"))],
+            themeConfig: new Dictionary<string, object?>
+            {
+                ["brand"] = new { accent = "red; background:url(evil)" },
+                ["secret"] = "undisclosed-value",
+                ["hero"] = new
+                {
+                    headline = new Dictionary<string, string> { ["en-US"] = "[color=accent]Title[/color]<script>alert(1)</script>" },
+                    tags = new Dictionary<string, string[]> { ["zh-CN"] = ["One"], ["en-US"] = ["First", "Second"] },
+                },
+            });
+
+        var html = await RenderIndexAsync(context, manifest: manifest, useDefaultTheme: false, configureTheme: root =>
+        {
+            var templates = Path.Combine(root, "templates");
+            Directory.CreateDirectory(Path.Combine(templates, "layouts"));
+            Directory.CreateDirectory(Path.Combine(templates, "pages"));
+            File.WriteAllText(Path.Combine(templates, "layouts", "base.liquid"),
+                """<script id="bocchi-i18n-data">{{ localization.textJson | html }}</script>{{ content | html }}""");
+            foreach (var page in new[] { "posts", "works", "notes", "friends", "standalone-page", "404" })
+                File.WriteAllText(Path.Combine(templates, "pages", page + ".liquid"), "{{ hero.title }}|{{ items.size }}|{{ featuredWork.title }}");
+            File.WriteAllText(Path.Combine(templates, "pages", "article.liquid"),
+                """<a href="{{ item.categoryUrl }}">{{ item.categorySlug }}</a>""");
+            File.WriteAllText(Path.Combine(templates, "pages", "index.liquid"), """
+                {{ 'theme.custom-demo.intro' | t }}|{{ theme.config.brand.accent | safe_css_color: '#abc' }}|{{ 'bad' | safe_css_color: 'bad;' }}|
+                {{ 'javascript:alert(1)' | url_origin }}|{{ 'http://insecure.example/f.css' | url_origin }}|{{ 'https://secure.example:8443/f.css' | url_origin }}|
+                {{ theme.config.hero.headline | localize | inline_color }}
+                {% assign tags = theme.config.hero.tags | localize %}{% for tag in tags %}<i>{{ tag }}</i>{% endfor %}
+                <b>{{ works.size }}|{{ workCategories.size }}</b>
+                """);
+            File.WriteAllText(Path.Combine(root, "config-schema.json"), """
+                {"groups":[{"fields":[{"key":"brand.accent","type":"string"},{"key":"hero.headline","type":"localizedText","textFormat":"inlineColor"}]},
+                           {"fields":[{"key":"hero.tags","type":"localizedTextList"}]}]}
+                """);
+        }, configureInput: async input =>
+        {
+            await WriteEnvelopeAsync(input, "posts.json", new[]
+            {
+                new { title = "Tool notes", status = "published", categorySlug = "tools", siteRelativeUrl = "/en-US/posts/a/" },
+            });
+            await WriteEnvelopeAsync(input, "work-categories.json", new[] { new { name = "Tools", slug = "tools", siteRelativeUrl = "/works/categories/tools/" } });
+            await WriteEnvelopeAsync(input, "works.json", new[]
+            {
+                new { title = "Tool A", status = "published", categorySlug = "tools", siteRelativeUrl = "/en-US/works/a/" },
+                new { title = "Other", status = "published", categorySlug = "other", siteRelativeUrl = "/works/b/" },
+            });
+        }, inspectOutput: output =>
+        {
+            var category = File.ReadAllText(Path.Combine(output, "works/categories/tools/index.html"));
+            category.Should().Contain("Tools|1|Tool A");
+            category.Should().NotContain("Other");
+            foreach (var section in new[] { "works", "posts" })
+            {
+                var detail = File.ReadAllText(Path.Combine(output, $"en-US/{section}/a/index.html"));
+                detail.Should().Contain($"<a href=\"../../../{section}/categories/tools/\">tools</a>");
+            }
+        });
+
+        html.Should().Contain("Demo intro|#abc|#E85D3A|").And.Contain("||https://secure.example:8443|");
+        html.Should().Contain("""<span style="color:var(--accent)">Title</span>&lt;script&gt;alert(1)&lt;/script&gt;""");
+        html.Should().Contain("<i>One</i>").And.Contain("<b>2|1</b>").And.NotContain("undisclosed-value");
+        var client = ReadClientI18nText(html);
+        client.GetProperty("theme.config.hero.headline").GetProperty("zh-CN").GetString().Should().StartWith("[color=accent]");
+        client.GetProperty("theme.config.hero.tags.0").GetProperty("zh-CN").GetString().Should().Be("One");
+        client.GetProperty("theme.config.hero.tags.1").GetProperty("zh-CN").GetString().Should().BeEmpty();
+        client.GetProperty("theme.config.hero.tags.1").GetProperty("en-US").GetString().Should().Be("Second");
+        client.TryGetProperty("theme.config.brand.accent", out _).Should().BeFalse();
+    }
+
+    /// <summary>分类页应提供本页的分类翻译和分组后的作品链接，其他语言使用分类原名。</summary>
+    [Fact]
+    public async Task RenderAsync_LocalizesCategoryTitleAndFeaturedWorkLink()
+    {
+        await RenderIndexAsync(CreateThemeContext(includeEnglish: true), configureInput: async input =>
+        {
+            var names = new Dictionary<string, string> { ["en-US"] = "Tools" };
+            await WriteEnvelopeAsync(input, "work-categories.json", new[] { new { name = "工具", localizedNames = names, slug = "tools", siteRelativeUrl = "/works/categories/tools/" } });
+            var links = new[] { new { label = "Source", url = "https://external.example/" } };
+            var localization = new { groupId = "tool" };
+            await WriteEnvelopeAsync(input, "works.json", new[]
+            {
+                new { title = "工具甲", language = "zh-CN", status = "published", categorySlug = "tools", siteRelativeUrl = "/works/a/", localization, links },
+                new { title = "Tool A", language = "en-US", status = "published", categorySlug = "tools", siteRelativeUrl = "/en/works/a/", localization, links },
+            });
+        }, inspectOutput: output =>
+        {
+            var category = File.ReadAllText(Path.Combine(output, "works/categories/tools/index.html"));
+            var html = System.Net.WebUtility.HtmlDecode(category);
+            const string key = "content.category.works.tools";
+            ReadClientI18nValues(category, key).GetProperty("en-US").GetString().Should().Be("Tools");
+            ReadClientI18nValues(category, key).GetProperty("zh-TW").GetString().Should().Be("工具");
+            html.Should().Contain("""data-bocchi-i18n="content.category.works.tools">工具</h1>""");
+            html.Should().Contain("data-bocchi-content-variants=").And.Contain("../../../en/works/a/");
+            html.Should().Contain("""class="featured-work__figure" data-bocchi-content-link href="../../a/""");
+        });
+    }
+
+    /// <summary>内置主题搜索无结果时展示校正后的日文文案。</summary>
+    [Fact]
+    public async Task RenderAsync_UsesJapaneseSearchEmptyTextFromBundledManifest()
+    {
+        using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(), "Themes/bocchi-mono/theme.json")));
+        var i18n = manifest.RootElement.GetProperty("i18n");
+        var context = CreateThemeContext(themeI18nKeys: i18n.GetProperty("keys").EnumerateArray().Cast<object>().ToArray());
+        var localization = (Dictionary<string, object?>)context["localization"]!;
+        localization["primaryLanguage"] = "ja-JP";
+        localization["enabledLanguages"] = new[] { new { code = "ja-JP", nativeName = "日本語", englishName = "Japanese" } };
+        context["features"] = new { search = true };
+        var html = await RenderIndexAsync(context);
+        System.Net.WebUtility.HtmlDecode(html).Should().Contain("""data-bocchi-i18n="theme.bocchi-mono.searchNoResults">該当が見つかりません。</p>""");
+    }
+
     /// <summary>验证 Theme 模板可以通过公共 t filter 解析自己的私有 i18n key。</summary>
     [Fact]
     public async Task RenderAsync_ResolvesThemeTextThroughTFilter()
@@ -249,7 +367,7 @@ public sealed class FluidStaticRendererTests
         updatedHtml.Should().Contain("data-bocchi-i18n=\"content.time.updatedAt\"");
         updatedHtml.Should().Contain("&quot;canToggle&quot;:true");
         updatedHtml.Should().Contain("&quot;offsetLabel&quot;");
-        updatedHtml.Should().Contain("&quot;timeZoneLabel&quot;");
+        updatedHtml.Should().Contain("data-bocchi-time-kind=\"updated\"");
         updatedHtml.Should().Contain("Asia/Shanghai");
         updatedHtml.Should().NotContain("ASIA/SHANGHAI");
         updatedText.Should().Contain("修改于");
@@ -285,7 +403,8 @@ public sealed class FluidStaticRendererTests
             timeZoneDisplayStyle: "ianaTimeZone");
         var ianaText = System.Net.WebUtility.HtmlDecode(ianaHtml);
         ianaHtml.Should().Contain("&quot;offsetLabel&quot;");
-        ianaHtml.Should().Contain("&quot;timeZoneLabel&quot;:&quot;Asia/Shanghai&quot;");
+        ianaHtml.Should().Contain("data-bocchi-time-zone=\"ianaTimeZone\"");
+        ianaText.Should().Contain("data-bocchi-time-offset>Asia/Shanghai</span>");
         ianaHtml.Should().NotContain("ASIA/SHANGHAI");
         ianaText.Should().Contain("Asia/Shanghai");
     }
@@ -611,7 +730,9 @@ public sealed class FluidStaticRendererTests
         object? navigation = null,
         Action<string>? configureTheme = null,
         ThemeManifest? manifest = null,
-        Action<string>? inspectOutput = null)
+        Action<string>? inspectOutput = null,
+        bool useDefaultTheme = true,
+        Func<string, Task>? configureInput = null)
     {
         var root = Path.Combine(Path.GetTempPath(), "bocchi-fluid-static-" + Guid.NewGuid().ToString("N"));
         try
@@ -621,10 +742,11 @@ public sealed class FluidStaticRendererTests
             var outputDirectory = Path.Combine(root, "output");
             Directory.CreateDirectory(themeRoot);
             Directory.CreateDirectory(inputDirectory);
-            CopyDefaultThemeFiles(themeRoot);
+            if (useDefaultTheme) CopyDefaultThemeFiles(themeRoot);
             configureTheme?.Invoke(themeRoot);
 
             await WriteMinimalInputAsync(inputDirectory, themeContext, navigation ?? CreateNavigation());
+            if (configureInput is not null) await configureInput(inputDirectory);
             await FluidStaticRenderer.RenderAsync(
                 new FluidStaticRenderRequest
                 {

@@ -1,7 +1,7 @@
 <section class="hero container not-found">
-  <div class="meta caption">{{ hero.number }}</div>
+  <div class="meta caption">404</div>
   <h1 class="display">{{ hero.title }}</h1>
-  <p class="hero-subtitle" data-bocchi-i18n="{{ hero.descriptionKey }}">{{ hero.description }}</p>
+  <p class="hero-subtitle" data-bocchi-i18n="theme.bocchi-mono.notFoundDescription">{% if hero.description == empty %}{{ 'theme.bocchi-mono.notFoundDescription' | t }}{% else %}{{ hero.description }}{% endif %}</p>
   <div class="meta-line">
     <a class="arrow-link" href="/" data-bocchi-i18n="common.backHome">{{ text.backHome }}</a>
   </div>

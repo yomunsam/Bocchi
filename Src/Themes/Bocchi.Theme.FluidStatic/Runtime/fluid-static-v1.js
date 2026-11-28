@@ -238,7 +238,7 @@ const syncContentVariants = () => {
       ?? (Array.isArray(variants) ? variants[0] : null);
     if (!variant || typeof variant !== "object") return;
 
-    const link = element.matches("a[href]") ? element : element.querySelector("a[href]");
+    const link = element.matches("a[href]") ? element : (element.querySelector("[data-bocchi-content-link]") ?? element.querySelector("a[href]"));
     if (link && typeof variant.url === "string") link.setAttribute("href", toRelativeSiteHref(variant.url));
     updateContentText(element, "[data-bocchi-content-title]", variant.title);
     updateContentAttribute(element, "[data-bocchi-content-link]", "aria-label", variant.title);
@@ -322,11 +322,37 @@ const applyLanguage = (language, persist = true) => {
   root.setAttribute("data-bocchi-language", currentLanguage);
   if (persist) writeStorage(languageStorageKey, currentLanguage);
 
+  // 列表按当前语言重新建立槽位，切换到更长或更短的译文时不会丢项或留下空标签。
+  document.querySelectorAll("[data-bocchi-i18n-list]").forEach((list) => {
+    const prefix = list.dataset.bocchiI18nList;
+    const slots = [];
+    for (let index = 0; ; index++) {
+      const key = `${prefix}.${index}`;
+      const value = resolveText(key);
+      if (value === null) break;
+      if (!value) continue;
+      const slot = document.createElement("span");
+      slot.dataset.bocchiI18n = key;
+      slot.textContent = value;
+      slots.push(slot);
+    }
+    list.replaceChildren(...slots);
+    list.hidden = slots.length === 0;
+  });
+
   document.querySelectorAll("[data-bocchi-i18n]").forEach((element) => {
     const key = element.getAttribute("data-bocchi-i18n");
     const value = key ? resolveText(key) : null;
     if (value !== null) applyElementText(element, value);
   });
+
+  for (const attribute of ["aria-label", "title", "placeholder"]) {
+    const source = `data-bocchi-i18n-${attribute}`;
+    document.querySelectorAll(`[${source}]`).forEach((element) => {
+      const value = resolveText(element.getAttribute(source));
+      if (value !== null) element.setAttribute(attribute, value);
+    });
+  }
 
   document.querySelectorAll("[data-mobile-toggle]").forEach((button) => {
     const label = resolveText("common.openMenu");
@@ -480,7 +506,7 @@ if (!customElements.get("bocchi-time")) {
       this.articleTimeLabel = this.querySelector("[data-bocchi-time-label]");
       this.articleTimeValue = this.querySelector("[data-bocchi-time-value]");
       this.articleTimeOffset = this.querySelector("[data-bocchi-time-offset]");
-      this.articleTimeActiveKind = this.articleTimePayload.activeKind || "written";
+      this.articleTimeActiveKind = this.dataset.bocchiTimeKind || "written";
       this.articleTimePinned = false;
       this.articleTimePopover = document.createElement("span");
       this.articleTimePopover.className = "bocchi-time__popover";
@@ -539,7 +565,7 @@ if (!customElements.get("bocchi-time")) {
       this.articleTimeLabel.setAttribute("data-bocchi-i18n", entry.labelKey);
       this.articleTimeValue.textContent = entry.display;
       this.articleTimeValue.setAttribute("datetime", entry.iso);
-      const timeZoneLabel = entry.timeZoneLabel || entry.offsetLabel || "";
+      const timeZoneLabel = this.dataset.bocchiTimeZone === "ianaTimeZone" ? entry.authorTimeZone : entry.offsetLabel;
       this.articleTimeOffset.textContent = timeZoneLabel;
       this.setAttribute("aria-label", `${label} ${entry.display} ${timeZoneLabel}`.trim());
       this.renderArticleTimePopover(entry, label);

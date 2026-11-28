@@ -30,6 +30,9 @@ public sealed class CategoryTreeService
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    // 同一份 YAML 缺 ID 时，只允许一次规范化写回。
+    private static readonly SemaphoreSlim RefreshLock = new(1, 1);
+
     private readonly BocchiDbContext _db;
     private readonly BocchiDataLayout _layout;
     private readonly TimeProvider _time;
@@ -66,6 +69,26 @@ public sealed class CategoryTreeService
     /// 规范化补全 id 等与文件不一致时写回 YAML。过新 site.yaml formatVersion 拒绝。
     /// </summary>
     public async Task EnsureAsync(CancellationToken cancellationToken = default)
+        => _ = await RefreshAsync(rejectInvalidFile: false, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>从磁盘刷新分类树；文件损坏时拒绝继续同步。</summary>
+    internal async Task ReloadFromWorkspaceIfValidAsync(CancellationToken cancellationToken)
+        => _ = await RefreshAsync(rejectInvalidFile: true, cancellationToken).ConfigureAwait(false);
+
+    private async Task<IReadOnlyList<ScopeTree>?> RefreshAsync(bool rejectInvalidFile, CancellationToken cancellationToken)
+    {
+        await RefreshLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await RefreshUnderLockAsync(rejectInvalidFile, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            RefreshLock.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<ScopeTree>?> RefreshUnderLockAsync(bool rejectInvalidFile, CancellationToken cancellationToken)
     {
         WorkspaceFormatVersion.EnsureExistingFileAllowsWrite(_layout.Workspace.SiteSettingsFile);
 
@@ -74,10 +97,15 @@ public sealed class CategoryTreeService
         {
             if (!TryLoadTreesFromFile(file, out var trees, out var error, out var needsWriteBack))
             {
+                if (rejectInvalidFile)
+                {
+                    throw new InvalidOperationException($"categories.yaml 无效，拒绝构建或同步：{error}");
+                }
+
                 _logger.LogError(
                     "categories.yaml 无效，跳过灌库，不覆盖文件（构建将拒绝使用旧投影）：{Error}",
                     error);
-                return;
+                return null;
             }
 
             if (needsWriteBack)
@@ -87,19 +115,20 @@ public sealed class CategoryTreeService
             }
 
             await ImportTreesIntoDbAsync(trees, cancellationToken).ConfigureAwait(false);
-            return;
+            return trees;
         }
 
         var fromDb = await LoadAllTreesFromDbAsync(cancellationToken).ConfigureAwait(false);
         if (fromDb.Any(t => t.Roots.Count > 0))
         {
             await WriteCategoriesYamlAsync(fromDb, cancellationToken).ConfigureAwait(false);
-            return;
+            return fromDb;
         }
 
         var defaults = CreateDefaultTrees();
         await WriteCategoriesYamlAsync(defaults, cancellationToken).ConfigureAwait(false);
         await ImportTreesIntoDbAsync(defaults, cancellationToken).ConfigureAwait(false);
+        return defaults;
     }
 
     /// <summary>
@@ -144,38 +173,37 @@ public sealed class CategoryTreeService
     /// 读取 Generator 构建所需的 Post Category tree 快照。
     /// 若 <c>categories.yaml</c> 存在且非空但校验失败，拒绝构建（禁止静默用旧 DB 投影）。
     /// </summary>
-    public async Task<IReadOnlyList<BuildCategoryNode>> GetBuildPostCategoriesAsync(CancellationToken cancellationToken = default)
-    {
-        EnsureCategoriesFileValidForBuild();
-        var view = await GetAsync(ContentKind.Post, cancellationToken).ConfigureAwait(false);
-        return view.Roots.Select(ToBuildNode).ToArray();
-    }
+    public Task<IReadOnlyList<BuildCategoryNode>> GetBuildPostCategoriesAsync(CancellationToken cancellationToken = default)
+        => GetBuildCategoriesAsync(ContentKind.Post, cancellationToken);
 
-    /// <summary>
-    /// 文件存在且非空时必须能通过 schema 校验，否则抛错让构建失败。
-    /// 无文件 / 空文件不挡构建（Ensure 会导出或写默认）。
-    /// </summary>
-    private void EnsureCategoriesFileValidForBuild()
-    {
-        var file = _layout.Workspace.CategoriesFile;
-        if (!File.Exists(file) || new FileInfo(file).Length == 0)
-        {
-            return;
-        }
+    /// <summary>读取 Generator 构建所需的 Work 分类树快照。</summary>
+    public Task<IReadOnlyList<BuildCategoryNode>> GetBuildWorkCategoriesAsync(CancellationToken cancellationToken = default)
+        => GetBuildCategoriesAsync(ContentKind.Work, cancellationToken);
 
-        if (!TryLoadTreesFromFile(file, out _, out var error, out _))
-        {
-            throw new InvalidOperationException(
-                $"categories.yaml 无效，拒绝构建（与过新 formatVersion 同级）：{error}");
-        }
+    private async Task<IReadOnlyList<BuildCategoryNode>> GetBuildCategoriesAsync(
+        ContentKind kind,
+        CancellationToken cancellationToken)
+    {
+        var trees = (await RefreshAsync(rejectInvalidFile: true, cancellationToken).ConfigureAwait(false))!;
+        return trees.Single(tree => tree.Scope == NormalizeScope(kind)).Roots.Select(ToBuildNode).ToArray();
     }
 
     private async Task ImportTreesIntoDbAsync(IReadOnlyList<ScopeTree> trees, CancellationToken cancellationToken)
     {
+        foreach (var entry in _db.ChangeTracker.Entries<CategoryTreeRecord>().ToArray())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        var records = await _db.CategoryTrees.ToDictionaryAsync(x => x.Scope, cancellationToken).ConfigureAwait(false);
         foreach (var tree in trees)
         {
-            await UpsertScopeInDbAsync(tree.Scope, tree.Roots, cancellationToken).ConfigureAwait(false);
+            records.Remove(tree.Scope, out var record);
+            ApplyScope(tree.Scope, tree.Roots, record);
         }
+
+        _db.CategoryTrees.RemoveRange(records.Values);
+        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task UpsertScopeInDbAsync(
@@ -186,15 +214,26 @@ public sealed class CategoryTreeService
         var record = await _db.CategoryTrees
             .FirstOrDefaultAsync(x => x.Scope == scope, cancellationToken)
             .ConfigureAwait(false);
+        ApplyScope(scope, roots, record);
+        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private void ApplyScope(string scope, IReadOnlyList<CategoryTreeNode> roots, CategoryTreeRecord? record)
+    {
+        var json = JsonSerializer.Serialize(roots, JsonOptions);
+        if (record?.TreeJson == json)
+        {
+            return;
+        }
+
         if (record is null)
         {
             record = new CategoryTreeRecord { Scope = scope };
             _db.CategoryTrees.Add(record);
         }
 
-        record.TreeJson = JsonSerializer.Serialize(roots, JsonOptions);
+        record.TreeJson = json;
         record.UpdatedAt = _time.GetUtcNow();
-        await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<List<ScopeTree>> LoadAllTreesFromDbAsync(CancellationToken cancellationToken)

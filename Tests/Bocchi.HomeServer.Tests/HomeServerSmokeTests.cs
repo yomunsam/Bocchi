@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 
 using Bocchi.ContentModel;
+using Bocchi.Workspace;
 using Bocchi.HomeServer.Services;
 using Bocchi.Workspace.State;
 
@@ -15,6 +16,47 @@ public sealed class HomeServerSmokeTests : IClassFixture<IsolatedDataRootWebAppl
     public HomeServerSmokeTests(IsolatedDataRootWebApplicationFactory factory)
     {
         _factory = factory;
+    }
+
+    /// <summary>实际 CLI 构建读取运行中的 workspace，分类修改下次生效，坏版本保留原文件和上次输出。</summary>
+    [Fact]
+    public async Task BuildCli_RefreshesWorkspaceAndRejectsInvalidVersion()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var factory = new IsolatedDataRootWebApplicationFactory();
+        using var client = await factory.CreateAdminClientAsync();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var layout = services.GetRequiredService<BocchiDataLayout>();
+        var directory = Path.Combine(layout.Workspace.WorksDirectory, "2026", "portfolio");
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(Path.Combine(directory, "index.md"),
+            "---\ntitle: Portfolio\nstatus: Published\ncategory: web-apps\n---\nA published work.", cancellationToken);
+        var categories = """
+            trees:
+              - scope: Work
+                roots:
+                  - name: Web projects
+                    slug: web-apps
+            """;
+        await File.WriteAllTextAsync(layout.Workspace.CategoriesFile, categories, cancellationToken);
+        var options = new BuildCliOptions();
+        (await BuildCli.RunAsync(services, options, cancellationToken)).Should().Be(0);
+        var output = Path.Combine(layout.PublicOutputDirectory, "works", "categories", "web-apps", "index.html");
+        (await File.ReadAllTextAsync(output, cancellationToken)).Should().Contain("Web projects").And.Contain("Portfolio");
+
+        await File.WriteAllTextAsync(layout.Workspace.CategoriesFile,
+            categories.Replace("Web projects", "New projects", StringComparison.Ordinal), cancellationToken);
+        (await BuildCli.RunAsync(services, options, cancellationToken)).Should().Be(0);
+        var lastGoodOutput = await File.ReadAllTextAsync(output, cancellationToken);
+        lastGoodOutput.Should().Contain("New projects");
+
+        const string badSite = "formatVersion: abc\n";
+        await File.WriteAllTextAsync(layout.Workspace.SiteSettingsFile, badSite, cancellationToken);
+        var build = () => BuildCli.RunAsync(services, options, cancellationToken);
+        await build.Should().ThrowAsync<InvalidOperationException>().WithMessage("*formatVersion*");
+        (await File.ReadAllTextAsync(layout.Workspace.SiteSettingsFile, cancellationToken)).Should().Be(badSite);
+        (await File.ReadAllTextAsync(output, cancellationToken)).Should().Be(lastGoodOutput);
     }
 
     [Fact]
@@ -285,8 +327,7 @@ public sealed class HomeServerSmokeTests : IClassFixture<IsolatedDataRootWebAppl
         body.Should().NotContain("value=\"Archived\"");
         body.Should().Contain("Content settings");
         body.Should().Contain("AI assistant");
-        body.Should().Contain("value=\"Design\"");
-        body.Should().Contain(">Design</option>");
+        body.Should().MatchRegex("""<option\s+value="design"[^>]*>Design</option>""");
         body.Should().NotContain("Choose Markdown to edit");
 
         var pageResponse = await client.GetAsync("/Admin/Content/Edit?kind=page");

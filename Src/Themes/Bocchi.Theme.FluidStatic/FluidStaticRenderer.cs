@@ -16,8 +16,8 @@ public sealed partial class FluidStaticRenderer
 
         var text = FluidStaticTextResolver.From(input.ThemeContext);
         var theme = CreateThemeModel(request.Manifest, input.ThemeContext);
-        var configTextFormats = await ReadConfigTextFormatsAsync(request.ThemeRoot, input.ThemeContext, cancellationToken).ConfigureAwait(false);
-        var site = SiteInfo.From(input.ThemeContext, text.CurrentLanguage) with { Navigation = input.Navigation };
+        var configText = await ReadConfigTextAsync(request.ThemeRoot, input.ThemeContext, cancellationToken).ConfigureAwait(false);
+        var site = SiteInfo.From(input.ThemeContext, text.CurrentLanguage) with { Navigation = input.Navigation, ConfigText = configText };
         var visiblePosts = FilterVisible(input.Posts, input.IncludeDrafts).OrderByDescending(GetContentDate).ToArray();
         var visiblePages = FilterVisible(input.Pages, input.IncludeDrafts).OrderBy(GetOrder).ThenBy(GetTitle).ToArray();
         var visibleWorks = FilterVisible(input.Works, input.IncludeDrafts).OrderByDescending(GetContentDate).ToArray();
@@ -26,12 +26,13 @@ public sealed partial class FluidStaticRenderer
         var listingPosts = SelectListingRepresentatives(visiblePosts, text.CurrentLanguage);
         var listingWorks = SelectListingRepresentatives(visibleWorks, text.CurrentLanguage);
 
-        await WritePageAsync(request.OutputDirectory, "index.html", await RenderHomeAsync(request, site, text, theme, input, configTextFormats, listingPosts, visiblePosts, listingWorks, visibleWorks, visibleNotes, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        await WritePageAsync(request.OutputDirectory, "index.html", await RenderHomeAsync(request, site, text, theme, input, visibleFriends, listingPosts, visiblePosts, listingWorks, visibleWorks, visibleNotes, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         await WritePageAsync(request.OutputDirectory, "posts/index.html", await RenderPostListAsync(request, site, text, theme, listingPosts, visiblePosts, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         await WritePostDetailsAsync(request, site, text, theme, visiblePosts, cancellationToken).ConfigureAwait(false);
-        await WritePostCategoryPagesAsync(request, site, text, theme, listingPosts, visiblePosts, input.PostCategories, cancellationToken).ConfigureAwait(false);
+        await WriteCategoryPagesAsync(request, site, text, theme, visiblePosts, input.PostCategories, "posts", cancellationToken).ConfigureAwait(false);
         await WriteStandalonePagesAsync(request, site, text, theme, visiblePages, cancellationToken).ConfigureAwait(false);
         await WritePageAsync(request.OutputDirectory, "works/index.html", await RenderWorkListAsync(request, site, text, theme, listingWorks, visibleWorks, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        await WriteCategoryPagesAsync(request, site, text, theme, visibleWorks, input.WorkCategories, "works", cancellationToken).ConfigureAwait(false);
         await WriteWorkDetailsAsync(request, site, text, theme, visibleWorks, cancellationToken).ConfigureAwait(false);
         await WritePageAsync(request.OutputDirectory, "notes/index.html", await RenderNotesAsync(request, site, text, theme, visibleNotes, null, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         await WriteNoteYearPagesAsync(request, site, text, theme, visibleNotes, cancellationToken).ConfigureAwait(false);
@@ -47,7 +48,7 @@ public sealed partial class FluidStaticRenderer
         FluidStaticTextResolver text,
         IReadOnlyDictionary<string, object?> theme,
         ThemeInputSet input,
-        IReadOnlyDictionary<string, string> configTextFormats,
+        JsonElement[] friends,
         JsonElement[] posts,
         JsonElement[] allPosts,
         JsonElement[] works,
@@ -55,20 +56,17 @@ public sealed partial class FluidStaticRenderer
         JsonElement[] notes,
         CancellationToken cancellationToken)
     {
-        var featuredPosts = MapListingContentItems(Limit(posts, GetConfigInt(input.ThemeContext, ["theme", "config", "home", "featuredPosts"], 5)), allPosts, site, "/");
-        var featuredWorks = MapListingContentItems(Limit(works, GetConfigInt(input.ThemeContext, ["theme", "config", "home", "featuredWorks"], 4)), allWorks, site, "/");
-        var recentNotes = MapContentItems(Limit(notes, GetConfigInt(input.ThemeContext, ["theme", "config", "home", "recentNotes"], 3)), site);
-        var homeCopy = CreateHomeCopyModel(input.ThemeContext, text, configTextFormats);
-
         var model = CreatePageModel(site, text, theme, text.Get("menu.home"), "/");
-        model["home"] = homeCopy.TemplateModel;
-        model["localization"] = CreateLocalizationModel(text, site.Navigation, homeCopy.ClientText);
-        model["featuredPosts"] = featuredPosts;
-        model["hasFeaturedPosts"] = featuredPosts.Length > 0;
-        model["featuredWorks"] = featuredWorks;
-        model["hasFeaturedWorks"] = featuredWorks.Length > 0;
-        model["recentNotes"] = recentNotes;
-        model["hasRecentNotes"] = recentNotes.Length > 0;
+        model["posts"] = MapListingContentItems(posts, allPosts, site, "/", "/posts/");
+        model["works"] = MapListingContentItems(works, allWorks, site, "/", "/works/");
+        model["notes"] = MapContentItems(notes, site);
+        model["friends"] = MapFriendItems(friends);
+        model["postCategories"] = input.PostCategories.Select(ToTemplateValue).ToArray();
+        model["workCategories"] = input.WorkCategories.Select(ToTemplateValue).ToArray();
+        model["hasPosts"] = posts.Length > 0;
+        model["hasWorks"] = works.Length > 0;
+        model["hasNotes"] = notes.Length > 0;
+        model["hasFriends"] = friends.Length > 0;
         return FluidStaticLiquidRenderer.RenderPageAsync(request.ThemeRoot, "index", model, text, cancellationToken);
     }
 
@@ -82,9 +80,8 @@ public sealed partial class FluidStaticRenderer
         JsonElement[] allPosts,
         CancellationToken cancellationToken)
     {
-        var items = MapListingContentItems(posts, allPosts, site, "/posts/");
-        var descriptionKey = ThemeTextKey(theme, "postsDescription");
-        var model = CreateListingModel(site, text, theme, text.Get("menu.posts"), "menu.posts", "/posts/", text.Get(descriptionKey), descriptionKey, "02", items, text.Get(ThemeTextKey(theme, "emptyList")));
+        var items = MapListingContentItems(posts, allPosts, site, "/posts/", "/posts/");
+        var model = CreateListingModel(site, text, theme, text.Get("menu.posts"), "menu.posts", "/posts/", string.Empty, items);
         return FluidStaticLiquidRenderer.RenderPageAsync(request.ThemeRoot, "posts", model, text, cancellationToken);
     }
 
@@ -98,14 +95,19 @@ public sealed partial class FluidStaticRenderer
         JsonElement[] allWorks,
         CancellationToken cancellationToken)
     {
-        var items = MapListingContentItems(works, allWorks, site, "/works/");
-        var descriptionKey = ThemeTextKey(theme, "worksDescription");
-        var model = CreateListingModel(site, text, theme, text.Get("menu.works"), "menu.works", "/works/", text.Get(descriptionKey), descriptionKey, "03", items, text.Get(ThemeTextKey(theme, "emptyList")));
+        var items = MapListingContentItems(works, allWorks, site, "/works/", "/works/");
+        var model = CreateListingModel(site, text, theme, text.Get("menu.works"), "menu.works", "/works/", string.Empty, items);
+        AddFeaturedWork(model, items);
+        return FluidStaticLiquidRenderer.RenderPageAsync(request.ThemeRoot, "works", model, text, cancellationToken);
+    }
+
+    /// <summary>作品列表与作品分类共用置顶卡片和其余条目。</summary>
+    private static void AddFeaturedWork(Dictionary<string, object?> model, Dictionary<string, object?>[] items)
+    {
         model["featuredWork"] = items.FirstOrDefault();
         model["hasFeaturedWork"] = items.Length > 0;
         model["workItems"] = items.Skip(1).ToArray();
         model["hasWorkItems"] = items.Length > 1;
-        return FluidStaticLiquidRenderer.RenderPageAsync(request.ThemeRoot, "works", model, text, cancellationToken);
     }
 
     /// <summary>渲染短文总览或年份页。</summary>
@@ -122,8 +124,7 @@ public sealed partial class FluidStaticRenderer
         var title = year is null ? notesTitle : $"{notesTitle} {year}";
         var currentPath = year is null ? "/notes/" : $"/notes/{year}/";
         var titleKey = year is null ? "menu.notes" : string.Empty;
-        var descriptionKey = ThemeTextKey(theme, "notesDescription");
-        var model = CreateListingModel(site, text, theme, title, titleKey, currentPath, text.Get(descriptionKey), descriptionKey, "04", MapContentItems(notes, site), text.Get(ThemeTextKey(theme, "emptyList")));
+        var model = CreateListingModel(site, text, theme, title, titleKey, currentPath, string.Empty, MapContentItems(notes, site));
         model["year"] = year;
         model["isAllNotes"] = year is null;
         model["years"] = notes.Select(note => GetString(note, "year"))
@@ -150,8 +151,7 @@ public sealed partial class FluidStaticRenderer
         CancellationToken cancellationToken)
     {
         var items = MapFriendItems(friends);
-        var descriptionKey = ThemeTextKey(theme, "friendsDescription");
-        var model = CreateListingModel(site, text, theme, text.Get("menu.friends"), "menu.friends", "/friends/", text.Get(descriptionKey), descriptionKey, "05", items, text.Get(ThemeTextKey(theme, "emptyList")));
+        var model = CreateListingModel(site, text, theme, text.Get("menu.friends"), "menu.friends", "/friends/", string.Empty, items);
         return FluidStaticLiquidRenderer.RenderPageAsync(request.ThemeRoot, "friends", model, text, cancellationToken);
     }
 
@@ -164,8 +164,7 @@ public sealed partial class FluidStaticRenderer
         CancellationToken cancellationToken)
     {
         var model = CreatePageModel(site, text, theme, "404", string.Empty);
-        var descriptionKey = ThemeTextKey(theme, "notFoundDescription");
-        model["hero"] = CreateHeroModel("404", text.Get(descriptionKey), "404", string.Empty, descriptionKey);
+        model["hero"] = CreateHeroModel("404", string.Empty);
         return FluidStaticLiquidRenderer.RenderPageAsync(request.ThemeRoot, "404", model, text, cancellationToken);
     }
 
@@ -193,54 +192,68 @@ public sealed partial class FluidStaticRenderer
         }
     }
 
-    /// <summary>递归渲染 Post Category 列表页。</summary>
-    private static async Task WritePostCategoryPagesAsync(
+    /// <summary>递归渲染 文章或作品分类 列表页。</summary>
+    private static async Task WriteCategoryPagesAsync(
         FluidStaticRenderRequest request,
         SiteInfo site,
         FluidStaticTextResolver text,
         IReadOnlyDictionary<string, object?> theme,
-        JsonElement[] posts,
-        JsonElement[] allPosts,
+        JsonElement[] allItems,
         JsonElement[] categories,
+        string section,
         CancellationToken cancellationToken)
     {
         foreach (var category in categories)
         {
             var slug = GetString(category, "slug");
-            var categoryPosts = posts
-                .Where(post => string.Equals(GetString(post, "categorySlug"), slug, StringComparison.Ordinal))
-                .ToArray();
-            var title = GetString(category, "name", slug);
+            var variants = allItems.Where(item => string.Equals(GetString(item, "categorySlug"), slug, StringComparison.Ordinal)).ToArray();
+            var fallback = GetString(category, "name", slug);
+            var localizedNames = ReadLocalizedTextConfig(category, ["localizedNames"]);
+            var titleKey = $"content.category.{section}.{slug}";
+            var names = text.EnabledLanguages.ToDictionary(language => language.Code,
+                language => localizedNames.GetValueOrDefault(language.Code, fallback), StringComparer.OrdinalIgnoreCase);
+            var title = names.GetValueOrDefault(text.CurrentLanguage, fallback);
+            var menuKey = $"menu.{section}";
+            var categoryText = new Dictionary<string, IReadOnlyDictionary<string, string>>(site.ConfigText)
+            {
+                [titleKey] = names,
+                [titleKey + ".description"] = names.ToDictionary(entry => entry.Key, entry => $"{text.Get(menuKey, entry.Key)} / {entry.Value}"),
+                [titleKey + ".pageTitle"] = names.ToDictionary(entry => entry.Key, entry => $"{entry.Value} · {site.Title}"),
+            };
             var currentPath = GetContentUrl(category);
+            var categoryItems = MapListingContentItems(SelectListingRepresentatives(variants, text.CurrentLanguage), variants, site, currentPath, $"/{section}/");
             var model = CreateListingModel(
-                site,
+                site with { ConfigText = categoryText },
                 text,
                 theme,
                 title,
-                string.Empty,
+                titleKey,
                 currentPath,
-                $"{text.Get("menu.posts")} / {title}",
-                string.Empty,
-                "02",
-                MapListingContentItems(categoryPosts, allPosts.Where(post => string.Equals(GetString(post, "categorySlug"), slug, StringComparison.Ordinal)), site, currentPath),
-                text.Get(ThemeTextKey(theme, "emptyList")));
+                $"{text.Get(menuKey)} / {title}",
+                categoryItems);
+            model["descriptionKey"] = titleKey + ".description";
+            model["fullTitleKey"] = titleKey + ".pageTitle";
+            if (section == "works")
+            {
+                AddFeaturedWork(model, categoryItems);
+            }
+
             await WritePageAsync(
                 request.OutputDirectory,
                 ToOutputPath(currentPath),
-                await FluidStaticLiquidRenderer.RenderPageAsync(request.ThemeRoot, "posts", model, text, cancellationToken).ConfigureAwait(false),
+                await FluidStaticLiquidRenderer.RenderPageAsync(request.ThemeRoot, section, model, text, cancellationToken).ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 
             if (category.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array)
             {
-                await WritePostCategoryPagesAsync(
+                await WriteCategoryPagesAsync(
                     request,
                     site,
                     text,
                     theme,
-                    posts,
-                    allPosts,
+                    allItems,
                     children.EnumerateArray().Select(child => child.Clone()).ToArray(),
-                    cancellationToken).ConfigureAwait(false);
+                    section, cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -342,10 +355,10 @@ public sealed partial class FluidStaticRenderer
             ["name"] = pageText.Get(sectionKey),
             ["url"] = sectionUrl,
         };
-        model["item"] = MapContentItem(item, site, pageText, includeArticleTime);
-        model["previous"] = previous is null ? null : MapContentItem(previous.Value, site);
+        model["item"] = MapContentItem(item, site, pageText, includeArticleTime, sectionUrl);
+        model["previous"] = previous is null ? null : MapContentItem(previous.Value, site, sectionUrl: sectionUrl);
         model["hasPrevious"] = previous is not null;
-        model["next"] = next is null ? null : MapContentItem(next.Value, site);
+        model["next"] = next is null ? null : MapContentItem(next.Value, site, sectionUrl: sectionUrl);
         model["hasNext"] = next is not null;
         return FluidStaticLiquidRenderer.RenderPageAsync(request.ThemeRoot, "article", model, pageText, cancellationToken);
     }

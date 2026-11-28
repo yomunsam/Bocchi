@@ -1,6 +1,7 @@
 using System.Globalization;
 
 using Bocchi.ContentModel;
+using Bocchi.Generator.ContentGraph;
 using Bocchi.Workspace;
 using Bocchi.Workspace.Content;
 
@@ -14,24 +15,6 @@ namespace Bocchi.HomeServer.Services;
 /// </summary>
 public sealed class ContentEditingService
 {
-    /// <summary>Page slug 会占用站点顶层 URL，这些保留段由系统路由或固定内容类型使用。</summary>
-    private static readonly HashSet<string> ReservedTopLevelPageSlugs = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "account",
-        "admin",
-        "api",
-        "assets",
-        "friends",
-        "healthz",
-        "media",
-        "notes",
-        "posts",
-        "setup",
-        "works",
-        "_content",
-        "_framework",
-    };
-
     private readonly BocchiDataLayout _layout;
     private readonly MarkdownPipeline _markdown;
     private readonly TimeProvider _time;
@@ -145,7 +128,7 @@ public sealed class ContentEditingService
             : ResolveContentFile(currentRelativePath);
         return kind switch
         {
-            ContentKind.Page => ValidatePageSlug(currentFullPath, slug),
+            ContentKind.Page => ValidatePageSlug(currentFullPath, candidate, slug),
             ContentKind.Post => ValidateYearScopedSlug(currentRelativePath, currentFullPath, _layout.Workspace.PostsDirectory, "posts", "文章", slug),
             ContentKind.Work => ValidateYearScopedSlug(currentRelativePath, currentFullPath, _layout.Workspace.WorksDirectory, "works", "作品", slug),
             _ => ContentSlugValidationResult.Available(slug),
@@ -164,7 +147,7 @@ public sealed class ContentEditingService
         year ??= _time.GetUtcNow().Year.ToString(CultureInfo.InvariantCulture);
         return kind switch
         {
-            ContentKind.Page => ValidatePageSlug(currentFullPath: null, slug),
+            ContentKind.Page => ValidatePageSlug(currentFullPath: null, candidate, slug),
             ContentKind.Post => ValidateNewYearScopedSlug(_layout.Workspace.PostsDirectory, year, "文章", slug),
             ContentKind.Work => ValidateNewYearScopedSlug(_layout.Workspace.WorksDirectory, year, "作品", slug),
             _ => ContentSlugValidationResult.Available(slug),
@@ -293,8 +276,7 @@ public sealed class ContentEditingService
             ContentKind.Work => "new-work",
             _ => "new-post",
         };
-        var slug = ContentSlug.Normalize(ReadYamlString(root, "slug") ?? fallback);
-        var validation = ValidateNewUrlSlug(kind, slug);
+        var validation = ValidateNewUrlSlug(kind, ReadYamlString(root, "slug") ?? fallback);
         if (!validation.IsAvailable)
         {
             throw new InvalidOperationException(validation.Reason ?? "路径标识不可用。");
@@ -314,7 +296,7 @@ public sealed class ContentEditingService
         };
     }
 
-    private static bool TryCreateMovedRelativePath(string currentRelativePath, string yaml, out string movedRelativePath)
+    private bool TryCreateMovedRelativePath(string currentRelativePath, string yaml, out string movedRelativePath)
     {
         movedRelativePath = currentRelativePath;
         if (!TryReadSlugManagedRelativePath(currentRelativePath, out var parts, out _))
@@ -332,10 +314,17 @@ public sealed class ContentEditingService
             return false;
         }
 
-        var slug = ContentSlug.Normalize(ReadYamlString(root, "slug"));
+        var candidate = ReadYamlString(root, "slug");
+        var slug = ContentSlug.Normalize(candidate);
         if (string.IsNullOrWhiteSpace(slug))
         {
             return false;
+        }
+
+        if (parts[0].Equals("pages", StringComparison.OrdinalIgnoreCase) &&
+            IsReservedPageRoute(candidate, slug))
+        {
+            throw new InvalidOperationException("这个路径标识会与系统路由冲突。");
         }
 
         movedRelativePath = parts[0].ToLowerInvariant() switch
@@ -434,9 +423,9 @@ public sealed class ContentEditingService
             !string.Equals(fileName, "index.md", StringComparison.OrdinalIgnoreCase);
     }
 
-    private ContentSlugValidationResult ValidatePageSlug(string? currentFullPath, string slug)
+    private ContentSlugValidationResult ValidatePageSlug(string? currentFullPath, string? candidate, string slug)
     {
-        if (ReservedTopLevelPageSlugs.Contains(slug))
+        if (IsReservedPageRoute(candidate, slug))
         {
             return ContentSlugValidationResult.Unavailable(slug, "这个路径标识会与系统路由冲突。", ContentSlugValidationIssue.ReservedRoute);
         }
@@ -447,6 +436,45 @@ public sealed class ContentEditingService
         }
 
         return ContentSlugValidationResult.Available(slug);
+    }
+
+    private bool IsReservedPageRoute(string? candidate, string slug)
+        // 必须同时检查原始输入，避免 feed.xml 等保留文件名在规范化后失去句点。
+        => SiteUrlResolver.IsReservedTopLevelPageSlug(candidate) ||
+            SiteUrlResolver.IsReservedTopLevelPageSlug(slug) ||
+            ReadWorkspaceLanguages().Any(language => string.Equals(
+                ContentSlug.Normalize(language), slug, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>直接读取 workspace 中的语言声明，避免编辑器使用过期的数据库投影。</summary>
+    private IEnumerable<string> ReadWorkspaceLanguages()
+    {
+        var localizationFile = _layout.Workspace.LocalizationFile;
+        if (File.Exists(localizationFile))
+        {
+            var localization = ParseYaml(File.ReadAllText(localizationFile));
+            if (ReadYamlString(localization, "primaryLanguage") is { } primary)
+            {
+                yield return primary;
+            }
+
+            if (localization?.Children.TryGetValue(new YamlScalarNode("enabledLanguages"), out var enabled) == true &&
+                enabled is YamlSequenceNode sequence)
+            {
+                foreach (var item in sequence.Children.OfType<YamlMappingNode>())
+                {
+                    if (ReadYamlString(item, "code") is { } code)
+                    {
+                        yield return code;
+                    }
+                }
+            }
+        }
+
+        var siteFile = _layout.Workspace.SiteSettingsFile;
+        if (File.Exists(siteFile) && ReadYamlString(ParseYaml(File.ReadAllText(siteFile)), "language") is { } siteLanguage)
+        {
+            yield return siteLanguage;
+        }
     }
 
     private static ContentSlugValidationResult ValidateYearScopedSlug(

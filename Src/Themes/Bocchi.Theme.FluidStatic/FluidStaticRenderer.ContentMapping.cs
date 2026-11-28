@@ -15,13 +15,14 @@ public sealed partial class FluidStaticRenderer
         IEnumerable<JsonElement> items,
         IEnumerable<JsonElement> allItems,
         SiteInfo site,
-        string currentPath)
+        string currentPath,
+        string sectionUrl)
     {
         var all = allItems.ToArray();
         var pageDirectory = GetPageDirectory(ToOutputPath(currentPath));
         return items.Select(item =>
         {
-            var model = MapContentItem(item, site);
+            var model = MapContentItem(item, site, sectionUrl: sectionUrl);
             var variants = MapListingLanguageVariants(item, all, site, pageDirectory);
             model["languageVariantsJson"] = variants.Length > 1 ? JsonSerializer.Serialize(variants) : string.Empty;
             model["hasLanguageVariants"] = variants.Length > 1;
@@ -94,8 +95,10 @@ public sealed partial class FluidStaticRenderer
         JsonElement item,
         SiteInfo site,
         FluidStaticTextResolver? text = null,
-        bool includeArticleTime = false)
+        bool includeArticleTime = false,
+        string? sectionUrl = null)
     {
+        var categorySlug = GetString(item, "categorySlug");
         var date = GetContentDate(item);
         var tags = GetStringArray(item, "tags").ToArray();
         var stack = GetStringArray(item, "stack").ToArray();
@@ -112,10 +115,10 @@ public sealed partial class FluidStaticRenderer
             ["year"] = GetString(item, "year"),
             ["status"] = GetString(item, "status"),
             ["category"] = GetString(item, "category"),
-            ["categorySlug"] = GetString(item, "categorySlug"),
-            ["categoryUrl"] = string.IsNullOrWhiteSpace(GetString(item, "categorySlug"))
+            ["categorySlug"] = categorySlug,
+            ["categoryUrl"] = sectionUrl is null || string.IsNullOrWhiteSpace(categorySlug)
                 ? string.Empty
-                : $"/posts/categories/{GetString(item, "categorySlug")}/",
+                : $"{sectionUrl}categories/{categorySlug}/",
             ["role"] = GetString(item, "role"),
             ["period"] = GetString(item, "period"),
             ["date"] = FormatDate(date, site.AuthorTimeZone),
@@ -358,22 +361,17 @@ public sealed partial class FluidStaticRenderer
 
         var updated = ReadContentDateTime(item, "updatedAt");
         var canToggle = updated is { } updatedValue && !IsSameInstant(written.Value, updatedValue);
-        var activeKind = canToggle && site.ShowUpdatedAt ? "updated" : "written";
         var authorZone = ResolveAuthorTimeZone(site.AuthorTimeZone);
         var authorTimeZone = string.Equals(authorZone.Id, "UTC", StringComparison.Ordinal) &&
             !string.Equals(site.AuthorTimeZone, "UTC", StringComparison.OrdinalIgnoreCase)
                 ? "UTC"
                 : site.AuthorTimeZone;
-        var writtenModel = CreateArticleTimeEntry("written", written.Value, authorTimeZone, authorZone, site.TimeZoneDisplayStyle, text);
+        var writtenModel = CreateArticleTimeEntry("written", written.Value, authorTimeZone, authorZone, text);
         var updatedModel = updated is { } value
-            ? CreateArticleTimeEntry("updated", value, authorTimeZone, authorZone, site.TimeZoneDisplayStyle, text)
+            ? CreateArticleTimeEntry("updated", value, authorTimeZone, authorZone, text)
             : null;
-        var activeModel = string.Equals(activeKind, "updated", StringComparison.Ordinal) && updatedModel is not null
-            ? updatedModel
-            : writtenModel;
         var payload = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["activeKind"] = activeModel["kind"],
             ["canToggle"] = canToggle,
             ["authorTimeZone"] = authorTimeZone,
             ["written"] = writtenModel,
@@ -383,12 +381,16 @@ public sealed partial class FluidStaticRenderer
         return new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["hasTime"] = true,
+            ["hasUpdatedAt"] = canToggle,
+            ["publishedAtIso"] = writtenModel["iso"],
+            ["displayDateTime"] = writtenModel["display"],
+            ["updatedAtIso"] = updatedModel?["iso"],
+            ["displayUpdatedAt"] = updatedModel?["display"],
+            ["utcOffsetLabel"] = writtenModel["offsetLabel"],
             ["canToggle"] = canToggle,
-            ["activeKind"] = activeModel["kind"],
             ["authorTimeZone"] = authorTimeZone,
             ["written"] = writtenModel,
             ["updated"] = updatedModel,
-            ["active"] = activeModel,
             ["payloadJson"] = JsonSerializer.Serialize(payload),
         };
     }
@@ -399,7 +401,6 @@ public sealed partial class FluidStaticRenderer
         DateTimeOffset value,
         string authorTimeZone,
         TimeZoneInfo authorZone,
-        string timeZoneDisplayStyle,
         FluidStaticTextResolver text)
     {
         var local = TimeZoneInfo.ConvertTime(value, authorZone);
@@ -416,9 +417,6 @@ public sealed partial class FluidStaticRenderer
             ["display"] = local.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
             ["authorTimeZone"] = authorTimeZone,
             ["offsetLabel"] = offsetLabel,
-            ["timeZoneLabel"] = string.Equals(timeZoneDisplayStyle, TimeZoneDisplayStyleIana, StringComparison.Ordinal)
-                ? authorTimeZone
-                : offsetLabel,
         };
     }
 

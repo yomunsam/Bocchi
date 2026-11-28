@@ -123,6 +123,12 @@ public sealed record WorkInput
     public required string Status { get; init; }
     public string? Role { get; init; }
     public string? Period { get; init; }
+
+    /// <summary>作品 frontmatter 中的分类值。</summary>
+    public string? Category { get; init; }
+
+    /// <summary>匹配到的分类稳定 slug。</summary>
+    public string? CategorySlug { get; init; }
     public MediaReferenceInput? Cover { get; init; }
     public required IReadOnlyList<WorkLink> Links { get; init; }
     public required IReadOnlyList<string> Stack { get; init; }
@@ -190,7 +196,7 @@ public sealed record FriendInput
     public required int Order { get; init; }
 }
 
-/// <summary>对应 <c>../../cache/theme-input/post-categories.json</c> 的 Post Category tree 节点。</summary>
+/// <summary><c>post-categories.json</c> 与 <c>work-categories.json</c> 共用的分类树节点。</summary>
 public sealed record PostCategoryInput
 {
     public required string Name { get; init; }
@@ -198,6 +204,9 @@ public sealed record PostCategoryInput
     public required string SiteRelativeUrl { get; init; }
     public required int Count { get; init; }
     public required IReadOnlyList<PostCategoryInput> Children { get; init; }
+
+    /// <summary>分类的多语言显示名。</summary>
+    public IReadOnlyDictionary<string, string>? LocalizedNames { get; init; }
 }
 
 /// <summary>媒体引用。<see cref="Path"/> 总是站点根相对（以 <c>/</c> 开头）。</summary>

@@ -98,7 +98,7 @@ public sealed class BocchiDataInitializer
 
         关键约定：
 
-        - 仅放原始 Markdown 与原始媒体；**禁止出现任何构建产物**（如 webp、缩略图、HTML、搜索索引）。
+        - 仅放原始 Markdown 与原始媒体；**禁止出现任何构建产物**（如派生图片、缩略图、HTML、搜索索引）。
         - 不包含任何 Theme 实现或 Theme 专有配置；那些属于 Bocchi 程序的实现细节，位于 DataRoot 的其他目录。
         - Post / Work / Note / Photo 一律使用年份目录作为一级分类。
         - Post / Work 单篇为目录形式：`<kind>/<year>/<slug>/index.md` + `assets/`。
@@ -119,7 +119,6 @@ public sealed class BocchiDataInitializer
         *~
 
         # 派生媒体（必须由构建系统在 DataRoot/cache 内生成，禁止入库）
-        **/*.webp
         **/*.thumb.*
         **/*.preview.*
         **/.cache/

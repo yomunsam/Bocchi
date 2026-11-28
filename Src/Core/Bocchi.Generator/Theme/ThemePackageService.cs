@@ -319,7 +319,7 @@ public sealed class ThemePackageService
         diagnostics.AddRange(ThemeStaticAssetManifestValidator.Validate(manifest, sourceRoot));
     }
 
-    private static async Task ValidateConfigSchemaAsync(
+    internal static async Task ValidateConfigSchemaAsync(
         string sourceRoot,
         List<ThemeDiagnostic> diagnostics,
         CancellationToken cancellationToken)
@@ -333,7 +333,25 @@ public sealed class ThemePackageService
         try
         {
             await using var stream = File.OpenRead(schemaPath);
-            _ = await JsonSerializer.DeserializeAsync<ThemeConfigSchema>(stream, JsonOptions, cancellationToken).ConfigureAwait(false);
+            var schema = await JsonSerializer.DeserializeAsync<ThemeConfigSchema>(stream, JsonOptions, cancellationToken).ConfigureAwait(false);
+            if (schema?.Groups is null || schema.Groups.Any(group => group?.Fields is null || group.Fields.Any(field => field is null)))
+            {
+                throw new JsonException("缺少有效的配置字段或分组。");
+            }
+
+            if (!string.IsNullOrWhiteSpace(schema.SchemaVersion) &&
+                (!ThemeContractVersion.TryParse(schema.SchemaVersion, out var major, out _) || major != 1))
+            {
+                diagnostics.Add(Error("theme-config-schema-version-unsupported", $"不支持配置版本 {schema.SchemaVersion}。"));
+            }
+
+            foreach (var field in schema.Groups.SelectMany(group => group.Fields))
+            {
+                if (field.VisibleWhen?.IsValid() == false)
+                {
+                    diagnostics.Add(Error("theme-config-schema-invalid", $"配置字段 {field.Key} 的 visibleWhen 条件无效。"));
+                }
+            }
         }
         catch (JsonException ex)
         {

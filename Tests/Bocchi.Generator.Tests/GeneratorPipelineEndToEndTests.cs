@@ -32,6 +32,7 @@ public sealed class GeneratorPipelineEndToEndTests
         result.Artifacts.Should().Contain(a => a.Path == "/site.json");
         result.Artifacts.Should().Contain(a => a.Path == "/posts.json");
         result.Artifacts.Should().Contain(a => a.Path == "/pages.json");
+        result.Artifacts.Should().Contain(a => a.Path == "/work-categories.json");
         result.Artifacts.Should().Contain(a => a.Path == "/theme-context.json");
         result.Artifacts.Should().Contain(a => a.Path == "/build-context.json");
         result.Artifacts.Should().Contain(a => a.Path == "/robots.txt");
@@ -403,6 +404,82 @@ public sealed class GeneratorPipelineEndToEndTests
     }
 
     [Fact]
+    public async Task WorkCategories_FlowFromFrontmatterToThemeInputAndRenderedPages()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var fixture = new TestWorkspaceFixture();
+        foreach (var (slug, title, category) in new[]
+        {
+            ("dashboard", "Dashboard", "web-apps"),
+            ("sculpture", "Sculpture", "Studio Projects"),
+        })
+        {
+            var directory = Path.Combine(fixture.Layout.Workspace.WorksDirectory, "2025", slug);
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(Path.Combine(directory, "index.md"),
+                $"---\ntitle: {title}\nstatus: Published\ncategory: {category}\n---\nBody.\n", cancellationToken);
+        }
+
+        var pipeline = fixture.Services.GetRequiredService<GeneratorPipeline>();
+        var result = await pipeline.RunAsync(
+            new BuildOptions
+            {
+                WorkCategories =
+                [
+                    new BuildCategoryNode
+                    {
+                        Id = "software",
+                        Name = "Software",
+                        Slug = "software",
+                        Children =
+                        [
+                            new BuildCategoryNode
+                            {
+                                Id = "web-apps",
+                                Name = "网页应用",
+                                Slug = "web-apps",
+                                LocalizedNames = new Dictionary<string, string> { ["en-US"] = "Web Apps" },
+                            },
+                        ],
+                    },
+                ],
+            },
+            new FileSystemBuildSink(fixture.Layout),
+            themeId: null,
+            bocchiVersion: "0.0.0-test",
+            cancellationToken);
+
+        result.Status.Should().Be(BuildStatus.Succeeded);
+        using var works = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(fixture.Layout.ThemeInputDirectory, "works.json"), cancellationToken));
+        var items = works.RootElement.GetProperty("data").EnumerateArray()
+            .ToDictionary(work => work.GetProperty("slug").GetString()!);
+        items["dashboard"].GetProperty("category").GetString().Should().Be("web-apps");
+        items["dashboard"].GetProperty("categorySlug").GetString().Should().Be("web-apps");
+        items["sculpture"].GetProperty("categorySlug").GetString().Should().Be("studio-projects");
+
+        using var categories = JsonDocument.Parse(
+            await File.ReadAllTextAsync(Path.Combine(fixture.Layout.ThemeInputDirectory, "work-categories.json"), cancellationToken));
+        var envelope = categories.RootElement;
+        envelope.GetProperty("$schema").GetString().Should().Be("https://bocchi.local/schema/v1/work-categories.json");
+        var roots = envelope.GetProperty("data").EnumerateArray().ToArray();
+        roots.Select(root => root.GetProperty("slug").GetString()).Should().Equal("software", "studio-projects");
+        roots[0].GetProperty("count").GetInt32().Should().Be(0);
+        var child = roots[0].GetProperty("children").EnumerateArray().Single();
+        child.GetProperty("slug").GetString().Should().Be("web-apps");
+        child.GetProperty("count").GetInt32().Should().Be(1);
+        child.GetProperty("localizedNames").GetProperty("en-US").GetString().Should().Be("Web Apps");
+        child.GetProperty("siteRelativeUrl").GetString().Should().Be("/works/categories/web-apps/");
+        roots[1].GetProperty("count").GetInt32().Should().Be(1);
+
+        var categoryHtml = await File.ReadAllTextAsync(Path.Combine(
+            fixture.Layout.PublicOutputDirectory, "works", "categories", "web-apps", "index.html"), cancellationToken);
+        categoryHtml.Should().Contain("Dashboard").And.NotContain("Sculpture");
+        var derivedHtml = await File.ReadAllTextAsync(Path.Combine(
+            fixture.Layout.PublicOutputDirectory, "works", "categories", "studio-projects", "index.html"), cancellationToken);
+        derivedHtml.Should().Contain("Sculpture").And.NotContain("Dashboard");
+    }
+
+    [Fact]
     public async Task ThemeInputAndSitemap_FlattenNestedPostCategories()
     {
         using var fixture = new TestWorkspaceFixture();
@@ -688,7 +765,7 @@ public sealed class GeneratorPipelineEndToEndTests
         visibleHtml.Should().Contain("data-bocchi-i18n=\"theme.config.home.heroTitle\" data-bocchi-i18n-format=\"inlineColor\">Bocchi — 写作");
         html.Should().Contain("""<span style="color:var(--accent)">与札记。</span>""");
         visibleHtml.Should().Contain("data-bocchi-i18n=\"theme.config.home.heroSubtitle\" data-bocchi-i18n-format=\"inlineColor\">一个安静的个人站点");
-        visibleHtml.Should().Contain("data-bocchi-i18n=\"theme.config.home.tag.0\">个人站点</span>");
+        visibleHtml.Should().Contain("data-bocchi-i18n=\"theme.config.home.tags.0\">个人站点</span>");
         visibleHtml.Should().Contain("theme.bocchi-mono.homeSelectedWriting\">精选写作</span>");
         visibleHtml.Should().Contain("由测试构建。");
         visibleHtml.Should().NotContain("kanban");
@@ -703,6 +780,7 @@ public sealed class GeneratorPipelineEndToEndTests
         visibleHtml.Should().Contain("data-bocchi-appearance-option=\"auto\" aria-current=\"true\"");
         visibleHtml.Should().Contain(">自动</span></button>");
         html.Should().Contain("<script type=\"application/json\" id=\"bocchi-i18n-data\">{\"currentLanguage\":\"zh-CN\"");
+        html.Should().Contain("\"theme.config.home.tags.0\":");
         visibleHtml.Should().NotContain(">Built with Bocchi.</span>");
     }
 
@@ -773,7 +851,7 @@ public sealed class GeneratorPipelineEndToEndTests
         html.Should().Contain("""<meta name="description" content="Search engine summary">""");
         visibleHtml.Should().Contain("""data-bocchi-i18n="theme.config.home.heroTitle" data-bocchi-i18n-format="inlineColor">主题首页大标题</h1>""");
         visibleHtml.Should().Contain("""data-bocchi-i18n="theme.config.home.heroSubtitle" data-bocchi-i18n-format="inlineColor">一个安静的个人站点，用来放长文章、作品和短札记。</p>""");
-        visibleHtml.Should().Contain("""data-bocchi-i18n="theme.config.home.tag.0">主题标签一</span>""");
+        visibleHtml.Should().Contain("""data-bocchi-i18n="theme.config.home.tags.0">主题标签一</span>""");
         visibleHtml.Should().NotContain("Search engine summary</p>");
         visibleHtml.Should().NotContain("kanban");
         visibleHtml.Should().NotContain("account");
@@ -1137,7 +1215,7 @@ public sealed class GeneratorPipelineEndToEndTests
         Directory.CreateDirectory(pageTemplateDirectory);
         await File.WriteAllTextAsync(Path.Combine(pageTemplateDirectory, "index.liquid"), """
             <section id="fluid-override">
-              {% for item in featuredPosts %}<span>{{ item.title }}</span>{% endfor %}
+              {% for item in posts limit: 1 %}<span>{{ item.title }}</span>{% endfor %}
             </section>
             """);
 

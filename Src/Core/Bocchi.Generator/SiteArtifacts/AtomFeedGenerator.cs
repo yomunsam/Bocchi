@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 
 using Bocchi.Generator.ContentGraph;
@@ -11,7 +13,7 @@ namespace Bocchi.Generator.SiteArtifacts;
 /// <summary>
 /// 生成 <c>feed.xml</c>（Atom 1.0）。详见 <c>Docs/Milestones/M3/M3.md §3.6</c>。
 /// </summary>
-public static class AtomFeedGenerator
+public static partial class AtomFeedGenerator
 {
     private const string Ns = "http://www.w3.org/2005/Atom";
     private const string StageName = "WriteSiteArtifactsStage";
@@ -37,6 +39,7 @@ public static class AtomFeedGenerator
         {
             writer.WriteStartDocument();
             writer.WriteStartElement("feed", Ns);
+            writer.WriteAttributeString("xml", "base", null, siteUrl);
 
             writer.WriteElementString("id", Ns, siteUrl);
             writer.WriteElementString("title", Ns, graph.Site.Settings.Title);
@@ -89,8 +92,13 @@ public static class AtomFeedGenerator
                     published.UtcDateTime,
                     post.Year,
                     post.Slug);
+                if (!string.Equals(post.Language, graph.Site.Settings.Language, StringComparison.OrdinalIgnoreCase))
+                {
+                    tagId += $"@{post.Language}";
+                }
 
                 writer.WriteStartElement("entry", Ns);
+                writer.WriteAttributeString("xml", "lang", null, post.Language);
                 writer.WriteElementString("id", Ns, tagId);
                 writer.WriteElementString("title", Ns, post.Title);
                 writer.WriteElementString("published", Ns, FormatUtc(published));
@@ -119,7 +127,7 @@ public static class AtomFeedGenerator
 
                 writer.WriteStartElement("content", Ns);
                 writer.WriteAttributeString("type", "html");
-                writer.WriteString(post.BodyHtml);
+                writer.WriteString(AbsolutizeHtmlLinks(post.BodyHtml, siteUrl));
                 writer.WriteEndElement();
 
                 writer.WriteEndElement();
@@ -147,4 +155,50 @@ public static class AtomFeedGenerator
 
     private static string FormatUtc(DateTimeOffset dt)
         => dt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+
+    /// <summary>仅改写标签的 URL 属性，保留正文、注释与原始文本元素。</summary>
+    private static string AbsolutizeHtmlLinks(string html, string siteUrl)
+    {
+        var basePrefix = WebUtility.HtmlEncode(siteUrl);
+        return HtmlTokenRegex().Replace(html, token =>
+        {
+            var attributes = token.Groups["attributes"];
+            if (!attributes.Success)
+            {
+                return token.Value;
+            }
+
+            var rewritten = HtmlAttributeRegex().Replace(attributes.Value, attribute =>
+            {
+                var name = attribute.Groups["name"].Value;
+                if (!name.Equals("src", StringComparison.OrdinalIgnoreCase) &&
+                    !name.Equals("href", StringComparison.OrdinalIgnoreCase))
+                {
+                    return attribute.Value;
+                }
+
+                var url = attribute.Groups["url"];
+                if (!url.Success || !url.Value.StartsWith('/') || url.Value.StartsWith("//", StringComparison.Ordinal))
+                {
+                    return attribute.Value;
+                }
+
+                var offset = url.Index - attribute.Index;
+                return attribute.Value[..offset] + basePrefix + attribute.Value[(offset + 1)..];
+            });
+
+            var start = attributes.Index - token.Index;
+            return token.Value[..start] + rewritten + token.Value[(start + attributes.Length)..];
+        });
+    }
+
+    [GeneratedRegex(
+        """<!--.*?-->|<(?<raw>script|style|textarea|title)\b(?<attributes>(?:[^<>"']|"[^"]*"|'[^']*')*)>.*?</\k<raw>\s*>|<[a-z][a-z0-9:_-]*(?<attributes>(?:[^<>"']|"[^"]*"|'[^']*')*)>""",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex HtmlTokenRegex();
+
+    [GeneratedRegex(
+        """\s+(?<name>[^\s=/"'<>]+)(?:\s*=\s*(?:"(?<url>[^"]*)"|'(?<url>[^']*)'|(?<url>[^\s"'=<>`]+)))?""",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex HtmlAttributeRegex();
 }

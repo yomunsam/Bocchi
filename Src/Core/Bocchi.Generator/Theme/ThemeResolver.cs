@@ -271,6 +271,7 @@ public sealed class ThemeResolver
                 {
                     manifest = loaded.Value.Manifest;
                     ValidateManifest(normalizedThemeId, manifest, normalizedRoot, diagnostics);
+                    await ThemePackageService.ValidateConfigSchemaAsync(normalizedRoot, diagnostics, cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (JsonException ex)

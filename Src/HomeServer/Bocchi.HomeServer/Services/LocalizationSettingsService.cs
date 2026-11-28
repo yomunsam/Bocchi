@@ -57,6 +57,9 @@ public sealed class LocalizationSettingsService
     /// <summary>本地化设置 JSON 使用 camelCase，后续进入 Theme Context 时不需要再迁移形态。</summary>
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    // 避免两个构建请求同时为同一文件补齐默认值。
+    private static readonly SemaphoreSlim RefreshLock = new(1, 1);
+
     private readonly BocchiDbContext _db;
     private readonly BocchiDataLayout _layout;
     private readonly SiteProfileSettingsService _siteProfile;
@@ -91,6 +94,26 @@ public sealed class LocalizationSettingsService
     /// 把 primary 补进 enabled 等规范化后写回文件。过新 site.yaml formatVersion 拒绝。
     /// </summary>
     public async Task EnsureAsync(CancellationToken cancellationToken = default)
+        => _ = await RefreshAsync(rejectInvalidFile: false, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>从磁盘刷新本地化设置；文件损坏时拒绝继续同步。</summary>
+    internal async Task ReloadFromWorkspaceIfValidAsync(CancellationToken cancellationToken)
+        => _ = await RefreshAsync(rejectInvalidFile: true, cancellationToken).ConfigureAwait(false);
+
+    private async Task<LocalizationSettingsView?> RefreshAsync(bool rejectInvalidFile, CancellationToken cancellationToken)
+    {
+        await RefreshLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await RefreshUnderLockAsync(rejectInvalidFile, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            RefreshLock.Release();
+        }
+    }
+
+    private async Task<LocalizationSettingsView?> RefreshUnderLockAsync(bool rejectInvalidFile, CancellationToken cancellationToken)
     {
         WorkspaceFormatVersion.EnsureExistingFileAllowsWrite(_layout.Workspace.SiteSettingsFile);
 
@@ -99,24 +122,31 @@ public sealed class LocalizationSettingsService
         {
             if (!TryLoadFromFile(file, out var snapshot, out var error, out var needsWriteBack))
             {
+                if (rejectInvalidFile)
+                {
+                    throw new InvalidOperationException($"localization.yaml 无效，拒绝构建或同步：{error}");
+                }
+
                 _logger.LogError(
                     "localization.yaml 无效，跳过灌库，不覆盖文件（构建将拒绝使用旧投影）：{Error}",
                     error);
-                return;
+                return null;
             }
 
+            var view = ViewFromSnapshot(snapshot);
             if (needsWriteBack)
             {
-                await WriteLocalizationYamlAsync(ViewFromSnapshot(snapshot), cancellationToken).ConfigureAwait(false);
+                await WriteLocalizationYamlAsync(view, cancellationToken).ConfigureAwait(false);
                 _logger.LogInformation("localization.yaml 已写回规范化结果（例如补全 enabled 中的 primaryLanguage）。");
             }
 
             await ImportSnapshotIntoDbAsync(snapshot, cancellationToken).ConfigureAwait(false);
             await _siteProfile.SyncLanguageAsync(snapshot.PrimaryLanguage, cancellationToken).ConfigureAwait(false);
-            return;
+            return view;
         }
 
         var record = await _db.LocalizationSettings
+            .AsNoTracking()
             .OrderBy(x => x.Id)
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -124,7 +154,8 @@ public sealed class LocalizationSettingsService
         {
             var view = ToView(record);
             await WriteLocalizationYamlAsync(view, cancellationToken).ConfigureAwait(false);
-            return;
+            await _siteProfile.SyncLanguageAsync(view.PrimaryLanguage.Code, cancellationToken).ConfigureAwait(false);
+            return view;
         }
 
         var primaryFromSite = await ResolvePrimaryForDefaultAsync(cancellationToken).ConfigureAwait(false);
@@ -132,6 +163,7 @@ public sealed class LocalizationSettingsService
         await WriteLocalizationYamlAsync(defaults, cancellationToken).ConfigureAwait(false);
         await ImportSnapshotIntoDbAsync(SnapshotFromView(defaults), cancellationToken).ConfigureAwait(false);
         await _siteProfile.SyncLanguageAsync(defaults.PrimaryLanguage.Code, cancellationToken).ConfigureAwait(false);
+        return defaults;
     }
 
     /// <summary>列出 Picklist 可用语言，内置语言在前，自定义语言在后。</summary>
@@ -236,8 +268,7 @@ public sealed class LocalizationSettingsService
     /// </summary>
     public async Task<BuildLocalizationOptions> GetBuildLocalizationOptionsAsync(CancellationToken cancellationToken = default)
     {
-        EnsureLocalizationFileValidForBuild();
-        var settings = await GetAsync(cancellationToken).ConfigureAwait(false);
+        var settings = (await RefreshAsync(rejectInvalidFile: true, cancellationToken).ConfigureAwait(false))!;
         var text = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
         foreach (var item in settings.CommonTextOverrides)
         {
@@ -253,25 +284,6 @@ public sealed class LocalizationSettingsService
         };
     }
 
-    /// <summary>
-    /// 文件存在且非空时必须能通过 schema 校验，否则抛错让构建失败。
-    /// 无文件 / 空文件不挡构建（Ensure 会导出或写默认）。
-    /// </summary>
-    private void EnsureLocalizationFileValidForBuild()
-    {
-        var file = _layout.Workspace.LocalizationFile;
-        if (!File.Exists(file) || new FileInfo(file).Length == 0)
-        {
-            return;
-        }
-
-        if (!TryLoadFromFile(file, out _, out var error, out _))
-        {
-            throw new InvalidOperationException(
-                $"localization.yaml 无效，拒绝构建（与过新 formatVersion 同级）：{error}");
-        }
-    }
-
     private static LocalizationSettingsView ViewFromSnapshot(LocalizationFileSnapshot snapshot)
         => new()
         {
@@ -284,48 +296,9 @@ public sealed class LocalizationSettingsService
 
     private async Task<string> ResolvePrimaryForDefaultAsync(CancellationToken cancellationToken)
     {
-        try
-        {
-            var profile = await _siteProfile.GetAsync(cancellationToken).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(profile.Language))
-            {
-                return profile.Language.Trim();
-            }
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or DbUpdateException)
-        {
-            // 启动早期 DB 未就绪时退回默认。
-        }
-
-        var siteYaml = _layout.Workspace.SiteSettingsFile;
-        if (File.Exists(siteYaml))
-        {
-            try
-            {
-                var raw = await File.ReadAllTextAsync(siteYaml, cancellationToken).ConfigureAwait(false);
-                var stream = new YamlStream();
-                using var reader = new StringReader(raw);
-                stream.Load(reader);
-                if (stream.Documents.Count > 0
-                    && stream.Documents[0].RootNode is YamlMappingNode root
-                    && root.Children.TryGetValue(new YamlScalarNode("language"), out var node)
-                    && node is YamlScalarNode scalar
-                    && !string.IsNullOrWhiteSpace(scalar.Value))
-                {
-                    return scalar.Value.Trim();
-                }
-            }
-            catch (YamlException)
-            {
-                // ignore
-            }
-            catch (IOException)
-            {
-                // ignore
-            }
-        }
-
-        return DefaultPrimaryLanguage;
+        await _siteProfile.ReloadFromWorkspaceIfValidAsync(cancellationToken).ConfigureAwait(false);
+        var profile = await _siteProfile.GetAsync(cancellationToken).ConfigureAwait(false);
+        return profile.Language;
     }
 
     private static LocalizationSettingsView CreateDefaultView(string primaryCode)
@@ -366,13 +339,24 @@ public sealed class LocalizationSettingsService
     private async Task ImportSnapshotIntoDbAsync(LocalizationFileSnapshot snapshot, CancellationToken cancellationToken)
     {
         var record = await GetOrCreateRecordAsync(cancellationToken).ConfigureAwait(false);
+        await _db.Entry(record).ReloadAsync(cancellationToken).ConfigureAwait(false);
+        var enabled = JsonSerializer.Serialize(snapshot.EnabledLanguages, JsonOptions);
+        var custom = JsonSerializer.Serialize(snapshot.CustomLanguages, JsonOptions);
+        var overrides = SerializeCommonTextOverrides(snapshot.CommonTextOverrides);
+        if (record.PrimaryLanguage == snapshot.PrimaryLanguage
+            && record.EnabledLanguagesJson == enabled
+            && record.CustomLanguagesJson == custom
+            && record.CommonTextOverridesJson == overrides
+            && record.UrlPolicy == snapshot.UrlPolicy)
+        {
+            return;
+        }
+
         record.PrimaryLanguage = snapshot.PrimaryLanguage;
-        record.EnabledLanguagesJson = JsonSerializer.Serialize(snapshot.EnabledLanguages, JsonOptions);
-        record.CustomLanguagesJson = JsonSerializer.Serialize(snapshot.CustomLanguages, JsonOptions);
-        record.CommonTextOverridesJson = SerializeCommonTextOverrides(snapshot.CommonTextOverrides);
-        record.UrlPolicy = string.IsNullOrWhiteSpace(snapshot.UrlPolicy)
-            ? PrimaryUnprefixedUrlPolicy
-            : snapshot.UrlPolicy;
+        record.EnabledLanguagesJson = enabled;
+        record.CustomLanguagesJson = custom;
+        record.CommonTextOverridesJson = overrides;
+        record.UrlPolicy = snapshot.UrlPolicy;
         record.UpdatedAt = _time.GetUtcNow();
         await _db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }

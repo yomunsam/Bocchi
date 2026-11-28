@@ -2,8 +2,11 @@ using System.Net;
 using System.Text.Json;
 using System.Xml.Linq;
 
+using Bocchi.Generator.ContentGraph;
+using Bocchi.Generator.Exceptions;
 using Bocchi.Generator.Pipeline;
 using Bocchi.Generator.Sinks;
+using Bocchi.Workspace.Scanning;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -11,6 +14,143 @@ namespace Bocchi.Generator.Tests;
 
 public sealed class GeneratorSeoOutputTests
 {
+    [Fact]
+    public async Task Atom_UsesStableLanguageSpecificIdsAndAbsoluteBodyUrls()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var fixture = new TestWorkspaceFixture();
+        await SeedMultilingualContentAsync(fixture);
+        var siteFile = fixture.Layout.Workspace.SiteSettingsFile;
+        var siteYaml = await File.ReadAllTextAsync(siteFile, cancellationToken);
+        await File.WriteAllTextAsync(siteFile, siteYaml.Replace("https://bocchi.example/", "https://bocchi.example/blog/", StringComparison.Ordinal), cancellationToken);
+        var postDir = Path.Combine(fixture.Layout.Workspace.PostsDirectory, "2025", "hello");
+        await File.WriteAllTextAsync(Path.Combine(postDir, "index.en-US.md"), """
+            ---
+            title: Hello in English
+            slug: hello
+            status: Published
+            language: en-US
+            publishedAt: 2025-03-14T08:00:00Z
+            ---
+            ![Alt](assets/c.jpg)
+
+            [About](/about/?a=1&b=2)
+
+            <img data-src="/keep.png" src='//cdn.example/picture.png' alt="href='/keep-me/'">
+
+            Relative [link](local.html).
+            """, cancellationToken);
+        File.Delete(Path.Combine(postDir, "index.zh-TW.md"));
+        var pipeline = fixture.Services.GetRequiredService<GeneratorPipeline>();
+        var result = await pipeline.RunAsync(new BuildOptions(), new FileSystemBuildSink(fixture.Layout), null, "0.0.0-test", cancellationToken);
+
+        result.Status.Should().Be(BuildStatus.Succeeded);
+        var feed = XDocument.Load(Path.Combine(fixture.Layout.PublicOutputDirectory, "feed.xml"));
+        XNamespace atom = "http://www.w3.org/2005/Atom";
+        ((string?)feed.Root!.Attribute(XNamespace.Xml + "base")).Should().Be("https://bocchi.example/blog/");
+        var entries = feed.Root.Elements(atom + "entry").ToDictionary(entry => (string)entry.Attribute(XNamespace.Xml + "lang")!);
+        entries.Keys.Should().BeEquivalentTo("zh-CN", "en-US");
+        var expectedId = "tag:bocchi.example,2025-03-14:posts/2025/hello";
+        entries["zh-CN"].Element(atom + "id")!.Value.Should().Be(expectedId);
+        entries["en-US"].Element(atom + "id")!.Value.Should().Be(expectedId + "@en-US");
+        foreach (var entry in entries.Values)
+        {
+            entry.Element(atom + "content")!.Value
+                .Should().Contain("src=\"https://bocchi.example/blog/media/posts/2025/hello/c.jpg\"");
+        }
+
+        var body = entries["en-US"].Element(atom + "content")!.Value;
+        body.Should().Contain("href=\"https://bocchi.example/blog/about/?a=1&amp;b=2\"")
+            .And.Contain("src='//cdn.example/picture.png'")
+            .And.Contain("data-src=\"/keep.png\"")
+            .And.Contain("alt=\"href='/keep-me/'\"")
+            .And.Contain("href=\"local.html\"");
+        var posts = await ReadThemeInputArrayAsync(fixture, "posts.json");
+        posts.Single(item => item.GetProperty("language").GetString() == "en-US").GetProperty("html").GetString()
+            .Should().Contain("src=\"/media/posts/2025/hello/c.jpg\"");
+    }
+
+    [Fact]
+    public async Task Sitemap_TracksVariantSourceTimesAndRebuildsWhenOnlyMtimeChanges()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var fixture = new TestWorkspaceFixture();
+        await SeedMultilingualContentAsync(fixture);
+        var workspace = fixture.Layout.Workspace;
+        var pageDir = Path.Combine(workspace.PagesDirectory, "about");
+        var workDir = Path.Combine(workspace.WorksDirectory, "2026", "portfolio");
+        var translation = Path.Combine(pageDir, "index.zh-TW.md");
+        var firstDate = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(Path.Combine(pageDir, "index.md"), firstDate);
+        File.SetLastWriteTimeUtc(translation, firstDate.AddDays(1));
+        File.SetLastWriteTimeUtc(Path.Combine(workDir, "index.md"), firstDate.AddDays(2));
+        File.SetLastWriteTimeUtc(Path.Combine(workDir, "index.zh-TW.md"), firstDate.AddDays(3));
+        File.SetLastWriteTimeUtc(Path.Combine(workspace.PostsDirectory, "2025", "hello", "index.md"), firstDate.AddDays(4));
+        File.SetLastWriteTimeUtc(Path.Combine(workspace.NotesDirectory, "2025", "0314", "1230-k7p9xq2m", "index.md"), firstDate.AddDays(5));
+        var options = new BuildOptions
+        {
+            Localization = CreateLocalizationOptions(),
+            WorkCategories =
+            [
+                new BuildCategoryNode { Id = "web", Name = "Web", Slug = "web" },
+            ],
+        };
+        var pipeline = fixture.Services.GetRequiredService<GeneratorPipeline>();
+        var sink = new FileSystemBuildSink(fixture.Layout);
+        var first = await pipeline.RunAsync(options, sink, null, "0.0.0-test", cancellationToken);
+
+        first.Status.Should().Be(BuildStatus.Succeeded);
+        var sitemapPath = Path.Combine(fixture.Layout.PublicOutputDirectory, "sitemap.xml");
+        var entries = ReadSitemap(sitemapPath);
+        foreach (var path in new[] { "posts/", "works/", "notes/", "friends/", "works/categories/web/" })
+        {
+            entries.Keys.Should().Contain(path);
+        }
+
+        entries["about/"].Should().Be("2024-01-02T03:04:05Z");
+        entries["zh-TW/about/"].Should().Be("2024-01-03T03:04:05Z");
+        entries["works/2026/portfolio/"].Should().Be("2024-01-04T03:04:05Z");
+        entries["zh-TW/works/2026/portfolio/"].Should().Be("2024-01-05T03:04:05Z");
+        entries["posts/2025/hello/"].Should().Be("2024-01-06T03:04:05Z");
+        entries["notes/k7p9xq2m/"].Should().Be("2024-01-07T03:04:05Z");
+        entries["zh-TW/posts/2025/hello/"].Should().Be("2026-01-01T18:20:00Z");
+
+        File.SetLastWriteTimeUtc(translation, firstDate.AddDays(6));
+        var second = await pipeline.RunAsync(options, sink, null, "0.0.0-test", cancellationToken);
+        second.Status.Should().Be(BuildStatus.Succeeded);
+        second.Fingerprint!.Value.Should().NotBe(first.Fingerprint!.Value);
+        entries["zh-TW/about/"] = "2024-01-08T03:04:05Z";
+        ReadSitemap(sitemapPath).Should().BeEquivalentTo(entries);
+
+        var third = await pipeline.RunAsync(options, sink, null, "0.0.0-test", cancellationToken);
+        third.Status.Should().Be(BuildStatus.Skipped);
+        third.Fingerprint!.Value.Should().Be(second.Fingerprint.Value);
+    }
+
+    [Theory]
+    [InlineData("en-us", "en-US")]
+    [InlineData("Feed.XML", null)]
+    [InlineData("search", null)]
+    [InlineData("404", null)]
+    [InlineData("about", "posts")]
+    public async Task ContentGraph_RejectsReservedRoutesAndLanguagePrefixes(string slug, string? language)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var fixture = new TestWorkspaceFixture();
+        var page = Path.Combine(fixture.Layout.Workspace.PagesDirectory, "about", "index.md");
+        await File.WriteAllTextAsync(page, $"---\ntitle: About\nslug: {slug}\nstatus: Published\n---\nBody.\n", cancellationToken);
+        var scan = await fixture.Services.GetRequiredService<ContentScanner>().ScanAsync(cancellationToken);
+        scan.Errors.Should().BeEmpty();
+        var builder = fixture.Services.GetRequiredService<ContentGraphBuilder>();
+        var build = () => builder.Build(scan, new ContentGraphOptions
+        {
+            FriendsDirectoryAbsolute = fixture.Layout.Workspace.FriendsDirectory,
+            EnabledLanguages = language is null ? [] : [language],
+        });
+
+        build.Should().Throw<ContentGraphException>().WithMessage("*冲突*");
+    }
+
     [Fact]
     public async Task ThemeInput_ExposesMultilingualSeoFieldsForPostPageAndWorkVariants()
     {
@@ -237,6 +377,15 @@ public sealed class GeneratorSeoOutputTests
             "index.html"));
         soloHtml.Should().NotContain("""data-bocchi-page-hrefs=""");
         soloHtml.Should().NotContain("""data-bocchi-translation-notice""");
+    }
+
+    private static Dictionary<string, string?> ReadSitemap(string path)
+    {
+        XNamespace sitemap = "http://www.sitemaps.org/schemas/sitemap/0.9";
+        return XDocument.Load(path).Root!.Elements(sitemap + "url")
+            .ToDictionary(
+                entry => new Uri(entry.Element(sitemap + "loc")!.Value).AbsolutePath.TrimStart('/'),
+                entry => entry.Element(sitemap + "lastmod")?.Value);
     }
 
     private static async Task<JsonElement[]> ReadThemeInputArrayAsync(TestWorkspaceFixture fixture, string fileName)

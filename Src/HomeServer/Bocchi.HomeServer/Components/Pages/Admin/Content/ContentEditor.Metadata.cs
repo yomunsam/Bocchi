@@ -25,10 +25,10 @@ public partial class ContentEditor
         return options;
     }
 
-    /// <summary>递归展开分类树；保存值始终使用节点 Name，而不是 URL slug。</summary>
+    /// <summary>递归展开分类树；保存节点 slug 和显示名。</summary>
     private static void AppendCategoryOption(CategoryTreeNode node, int depth, List<CategoryOption> options)
     {
-        options.Add(new CategoryOption(node.Name, depth));
+        options.Add(new CategoryOption(node.Slug, node.Name, depth));
         foreach (var child in node.Children)
         {
             AppendCategoryOption(child, depth + 1, options);
@@ -58,6 +58,14 @@ public partial class ContentEditor
         _slugTouchedInSession = false;
         _summary = ReadString(root, "summary") ?? string.Empty;
         _category = ReadString(root, "category") ?? string.Empty;
+        if (IsPostFile && _category.Length > 0)
+        {
+            // 先查整棵树的 slug，以免同名旧分类遮住另一节点的稳定标识。
+            var match = _postCategories.FirstOrDefault(option => string.Equals(option.Slug, _category, StringComparison.OrdinalIgnoreCase))
+                ?? _postCategories.FirstOrDefault(option => string.Equals(option.Name, _category, StringComparison.OrdinalIgnoreCase));
+            _category = match?.Slug ?? _category;
+        }
+
         _tagsText = string.Join(", ", ReadStringList(root, "tags"));
         _tagsTextAtLoad = _tagsText;
         _publishedAt = ReadString(root, "publishedAt") ?? string.Empty;
@@ -110,7 +118,11 @@ public partial class ContentEditor
 
         if (IsPostFile)
         {
-            SetScalar(root, "category", _category, removeWhenBlank: true);
+            if (!CategoryUnavailable)
+            {
+                SetScalar(root, "category", _category, removeWhenBlank: true);
+            }
+
             // 标签框没动过就保留原行，标量 tags 的生成器警告也能留下
             if (!string.Equals(_tagsText, _tagsTextAtLoad, StringComparison.Ordinal))
             {
@@ -427,6 +439,6 @@ public partial class ContentEditor
         root.Children[new YamlScalarNode(key)] = sequence;
     }
 
-    /// <summary>Post 分类下拉选项，Name 同时作为 UI 显示名与 frontmatter 保存值。</summary>
-    private sealed record CategoryOption(string Name, int Depth);
+    /// <summary>Post 分类下拉选项，Slug 用于保存，Name 用于显示。</summary>
+    private sealed record CategoryOption(string Slug, string Name, int Depth);
 }

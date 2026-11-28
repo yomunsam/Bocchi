@@ -40,8 +40,12 @@ public sealed class ComputeFingerprintStage : IBuildStage
         AppendLine(sha, $"mode={session.Options.Mode}");
         AppendLine(sha, $"env={session.Options.Environment}");
         AppendLine(sha, $"includeDrafts={session.Options.IncludeDrafts}");
-        // Feed 在短路之后写出，必须单独入指纹，否则只改 FeedItemCount 会被错误跳过。
+        // Feed 和 Sitemap 在短路之后写出。Sitemap 使用最终字节，纳入有效的 lastmod。
         AppendLine(sha, $"feedItemCount={session.Options.FeedItemCount ?? session.Graph.Site.Settings.FeedItemCount}");
+        if (session.Graph.Site.Settings.EnableSitemap)
+        {
+            AppendLine(sha, $"sitemap={WriteSiteArtifactsStage.GetSitemapArtifact(session).Sha256}");
+        }
         AppendLine(sha, $"bocchiVersion={session.GetItem<string>(BuildSessionKeys.BocchiVersion) ?? string.Empty}");
 
         var themeInputRoot = ResolveThemeInputRoot(session);
