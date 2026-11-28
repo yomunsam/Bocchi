@@ -826,7 +826,7 @@
 }
 
 .bocchi-editor-save-message {
-    color: var(--bocchi-success-strong);
+    color: inherit;
     font-size: 0.82rem;
     font-weight: 540;
     line-height: 1.35;

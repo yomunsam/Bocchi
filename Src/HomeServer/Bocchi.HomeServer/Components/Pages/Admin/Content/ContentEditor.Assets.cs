@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Components.Forms;
 using Bocchi.ContentModel;
 using Bocchi.HomeServer.Components.Ui;
 using Bocchi.HomeServer.Services;
@@ -7,6 +8,45 @@ namespace Bocchi.HomeServer.Components.Pages.Admin.Content;
 /// <summary>ContentEditor 的内容资产上传与编辑器预览 URL 处理。</summary>
 public partial class ContentEditor
 {
+    private IReadOnlyList<ContentAssetView> _coverImages = [];
+
+    private async Task LoadCoverImagesAsync()
+    {
+        if (!IsPostFile && !IsWorkFile)
+        {
+            _coverImages = [];
+            return;
+        }
+
+        var assets = _draftSession is not null
+            ? await ContentAssets.ListDraftAssetsAsync(_draftSession.DraftId, _draftSession.Yaml, _draftSession.Markdown)
+            : await ContentAssets.ListContentAssetsAsync(CurrentContentRelativePath(), _file!.Yaml, _file.Markdown);
+        _coverImages = assets.Where(asset => asset.Category == ContentAssetCategory.Image).ToArray();
+    }
+
+    private async Task UploadCoverAsync(InputFileChangeEventArgs args)
+    {
+        try
+        {
+            var file = args.File;
+            if (System.IO.Path.GetExtension(file.Name).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png" or ".gif" or ".webp" or ".avif"))
+            {
+                _saveMessage = Text("contentEditor.asset.imageOnly");
+                return;
+            }
+            await using var stream = file.OpenReadStream(10 * 1024 * 1024);
+            var uploaded = _draftSession is not null
+                ? await ContentAssets.UploadDraftAssetAsync(_draftSession.DraftId, stream, file.Name, file.ContentType)
+                : await ContentAssets.UploadContentAssetAsync(CurrentContentRelativePath(), stream, file.Name, file.ContentType);
+            _coverPath = uploaded.RelativePath;
+            await LoadCoverImagesAsync();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _saveMessage = Text("contentEditor.asset.uploadFailed");
+        }
+    }
+
     /// <summary>处理 Markdown editor 图片上传：写入当前内容组 assets/，并返回要插入的图片 Markdown。</summary>
     private async Task<MarkdownEditorAssetUploadResult> UploadImageAssetAsync(MarkdownEditorImageUploadRequest request)
     {

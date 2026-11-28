@@ -18,6 +18,87 @@ public sealed class SiteProfileSettingsServiceTests : IClassFixture<IsolatedData
     }
 
     [Fact]
+    public async Task ExtendedSettings_MergeWithConcurrentBasicSaveAndRoundTripThroughLoader()
+    {
+        using var temp = await StateTestDatabase.CreateAsync();
+        await new BocchiDataInitializer(temp.Layout).InitializeAsync();
+        await using var db = temp.CreateDbContext();
+        var service = new SiteProfileSettingsService(db, temp.Layout, TimeProvider.System, NullLogger<SiteProfileSettingsService>.Instance);
+        var path = temp.Layout.Workspace.SiteSettingsFile;
+        var ct = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(path, """
+            formatVersion: 1
+            title: Before
+            customFlag: true
+            author:
+              customAuthorKey: preserved
+            robots:
+              customRobotsKey: preserved
+            social:
+              - platform: web
+                url: https://old.example/
+                customSocialKey: preserved
+            """, ct);
+        var update = new SiteExtendedSettings
+        {
+            AuthorName = "A", AuthorBio = "Bio", AuthorEmail = "a@example.org", AuthorAvatar = "/avatar.png",
+            Social = [new("web", "https://example.org"), new("email", "mailto:a@example.org")],
+            EnableRss = false, EnableSearch = false, EnableSitemap = false, FeedItemCount = 12,
+            RobotsAllow = ["/public"], RobotsDisallow = ["/private"],
+        };
+        await Task.WhenAll(service.SaveExtendedSettingsAsync(update, ct), service.SaveAsync(new SiteProfileSettingsUpdate
+        {
+            SiteName = "After", PublicBaseUrl = "https://example.org",
+        }, ct));
+        (await service.GetExtendedSettingsAsync(ct)).Should().BeEquivalentTo(update);
+        var yaml = await File.ReadAllTextAsync(path, ct);
+        yaml.Should().Contain("customFlag: true").And.Contain("customAuthorKey: preserved")
+            .And.Contain("customRobotsKey: preserved").And.Contain("customSocialKey: preserved");
+        var parsed = Bocchi.Workspace.Content.Loaders.SiteSettingsLoader.Load(
+            new Bocchi.Workspace.Content.ContentLocation(temp.Layout.WorkspaceRoot, "site/site.yaml"), yaml, null, null);
+        parsed.Errors.Should().BeEmpty();
+        var site = parsed.Document!;
+        site.Title.Should().Be("After");
+        site.Author!.Name.Should().Be(update.AuthorName);
+        site.Author.Email.Should().Be(update.AuthorEmail);
+        site.Author.Bio.Should().Be(update.AuthorBio);
+        site.Author.Avatar!.Path.Should().Be(update.AuthorAvatar);
+        site.Social.Should().Equal(update.Social);
+        site.FeedItemCount.Should().Be(12);
+        site.EnableRss.Should().BeFalse();
+        site.EnableSearch.Should().BeFalse();
+        site.EnableSitemap.Should().BeFalse();
+        site.Robots.Allow.Should().Equal("/public");
+        site.Robots.Disallow.Should().Equal("/private");
+        File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch);
+        await service.SaveExtendedSettingsAsync(update, ct);
+        File.GetLastWriteTimeUtc(path).Should().Be(DateTime.UnixEpoch);
+    }
+
+    [Theory]
+    [InlineData("ftp://bad", 20, "1", null)]
+    [InlineData("javascript:alert(1)", 20, "1", null)]
+    [InlineData("https://example.org", 0, "1", null)]
+    [InlineData("https://example.org", 201, "1", null)]
+    [InlineData("https://example.org", 20, "99", null)]
+    [InlineData("https://example.org", 20, "1", "javascript:alert(1)")]
+    public async Task ExtendedSettings_RejectInvalidInputWithoutChangingDisk(string url, int count, string version, string? avatar)
+    {
+        using var temp = await StateTestDatabase.CreateAsync();
+        await new BocchiDataInitializer(temp.Layout).InitializeAsync();
+        await using var db = temp.CreateDbContext();
+        var service = new SiteProfileSettingsService(db, temp.Layout, TimeProvider.System, NullLogger<SiteProfileSettingsService>.Instance);
+        var path = temp.Layout.Workspace.SiteSettingsFile;
+        var ct = TestContext.Current.CancellationToken;
+        var bytes = System.Text.Encoding.UTF8.GetBytes($"formatVersion: {version}\ntitle: Original\n");
+        await File.WriteAllBytesAsync(path, bytes, ct);
+        var save = () => service.SaveExtendedSettingsAsync(new SiteExtendedSettings
+            { Social = [new("test", url)], FeedItemCount = count, AuthorAvatar = avatar }, ct);
+        await save.Should().ThrowAsync<Exception>();
+        (await File.ReadAllBytesAsync(path, ct)).Should().Equal(bytes);
+    }
+
+    [Fact]
     public async Task EnsureAsync_ImportsExistingWorkspaceSiteYamlIntoDb()
     {
         var siteYaml = Path.Combine(_factory.DataRoot, "workspace", "site", "site.yaml");

@@ -88,7 +88,7 @@
                             <Blazicon Svg="Lucide.BookOpen" />
                             <span>@I18n["nav.pages"]</span>
                         </a>
-                        <a href="/Admin/Content?kind=FriendLink" class="@SecondaryNavLinkClass(IsFriendLinksActive())" aria-current="@AriaCurrent(IsFriendLinksActive())">
+                        <a href="/Admin/Site/Friends" class="@SecondaryNavLinkClass(IsFriendLinksActive())" aria-current="@AriaCurrent(IsFriendLinksActive())">
                             <Blazicon Svg="Lucide.Link" />
                             <span>@I18n["nav.friends"]</span>
                         </a>
@@ -383,7 +383,7 @@
 
     /// <summary>友情链接导航项是否为当前页面。</summary>
     private bool IsFriendLinksActive()
-        => (IsCurrentPath("/Admin/Content") && CurrentQueryContains("kind=FriendLink")) ||
+        => IsCurrentPath("/Admin/Site/Friends") ||
            (IsCurrentPath("/Admin/Content/Edit") && CurrentQueryContains("friends.yaml"));
 
     /// <summary>导航栏设置入口是否为当前页面。</summary>

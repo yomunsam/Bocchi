@@ -155,6 +155,7 @@ try
     builder.Services.AddScoped<ContentLanguageVersionService>();
     builder.Services.AddScoped<EditorDraftService>();
     builder.Services.AddScoped<NoteCreationService>();
+    builder.Services.AddScoped<FriendLinksService>();
     builder.Services.AddScoped<PreviewRouteMapService>();
     builder.Services.AddScoped<PreviewHost>();
     builder.Services.Configure<RequestLocalizationOptions>(options =>
@@ -254,6 +255,8 @@ try
     });
 
     app.MapBocchiAccountEndpoints();
+    app.MapBocchiMaintenanceEndpoints();
+    app.MapBocchiFriendAvatar();
     app.MapDashboardLocalizationEndpoints();
     app.MapDashboardHomeEndpoints();
     app.MapContentAssetEndpoints();

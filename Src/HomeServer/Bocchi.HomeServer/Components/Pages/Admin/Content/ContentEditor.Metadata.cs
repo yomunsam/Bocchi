@@ -57,22 +57,28 @@ public partial class ContentEditor
         _pathLockedAtLoad = _pathLocked;
         _slugTouchedInSession = false;
         _summary = ReadString(root, "summary") ?? string.Empty;
-        _category = ReadString(root, "category") ?? string.Empty;
-        if (IsPostFile && _category.Length > 0)
+        _category = _categoryAtLoad = ReadString(root, "category") ?? string.Empty;
+        if ((IsPostFile || IsWorkFile) && _category.Length > 0)
         {
             // 先查整棵树的 slug，以免同名旧分类遮住另一节点的稳定标识。
-            var match = _postCategories.FirstOrDefault(option => string.Equals(option.Slug, _category, StringComparison.OrdinalIgnoreCase))
-                ?? _postCategories.FirstOrDefault(option => string.Equals(option.Name, _category, StringComparison.OrdinalIgnoreCase));
+            var match = CurrentCategories.FirstOrDefault(option => string.Equals(option.Slug, _category, StringComparison.OrdinalIgnoreCase))
+                ?? CurrentCategories.FirstOrDefault(option => string.Equals(option.Name, _category, StringComparison.OrdinalIgnoreCase));
             _category = match?.Slug ?? _category;
         }
 
         _tagsText = string.Join(", ", ReadStringList(root, "tags"));
         _tagsTextAtLoad = _tagsText;
+        _noteId = ReadString(root, "id");
+        _role = _roleAtLoad = ReadString(root, "role") ?? string.Empty;
+        _period = _periodAtLoad = ReadString(root, "period") ?? string.Empty;
+        _stack = string.Join(", ", ReadStringList(root, "stack"));
+        _stackAtLoad = _stack;
+        _featured = _featuredAtLoad = ReadBool(root, "featured") ?? false;
         _publishedAt = ReadString(root, "publishedAt") ?? string.Empty;
         _template = ReadString(root, "template") ?? "normal";
         _showInNavigation = ReadBool(root, "showInNavigation") ?? false;
         _order = ReadInt(root, "order") ?? 0;
-        _coverPath = ReadString(root, "cover") ?? string.Empty;
+        _coverPath = _coverAtLoad = ReadString(root, "cover") ?? string.Empty;
         _linksText = FormatLinksText(ReadLinkPairs(root, "links"));
         _linksTextAtLoad = _linksText;
     }
@@ -105,32 +111,66 @@ public partial class ContentEditor
             }
         }
 
-        SetScalar(root, "title", _title);
-        SetScalar(root, "slug", SlugForYaml());
+        if (IsNoteFile)
+        {
+            if (ReadString(root, "id") != _noteId)
+            {
+                error = Text("contentEditor.field.noteIdLocked");
+                return false;
+            }
+        }
+        else
+        {
+            SetScalar(root, "title", _title);
+            SetScalar(root, "slug", SlugForYaml());
+            SetScalar(root, "summary", _summary, removeWhenBlank: true);
+            SetScalar(root, "pathLocked", _pathLocked ? "true" : null, removeWhenBlank: true);
+        }
         // status 没动过就留着原文，避免把写错的 publish 收成 draft 后生成器警告消失
         if (_statusTouched)
         {
             SetScalar(root, "status", StatusYamlValue(CurrentStatus));
         }
 
-        SetScalar(root, "summary", _summary, removeWhenBlank: true);
-        SetScalar(root, "pathLocked", _pathLocked ? "true" : null, removeWhenBlank: true);
-
-        if (IsPostFile)
+        if ((IsPostFile || IsWorkFile) && !CategoryUnavailable && _category != _categoryAtLoad)
         {
-            if (!CategoryUnavailable)
-            {
-                SetScalar(root, "category", _category, removeWhenBlank: true);
-            }
+            SetScalar(root, "category", _category, removeWhenBlank: true);
+        }
 
-            // 标签框没动过就保留原行，标量 tags 的生成器警告也能留下
-            if (!string.Equals(_tagsText, _tagsTextAtLoad, StringComparison.Ordinal))
-            {
-                SetSequence(root, "tags", ParseCommaList(_tagsText));
-            }
+        if (!IsNoteFile && _coverPath != _coverAtLoad)
+        {
+            SetScalar(root, "cover", _coverPath, removeWhenBlank: true);
+        }
 
+        if (IsWorkFile)
+        {
+            if (_role != _roleAtLoad)
+            {
+                SetScalar(root, "role", _role, removeWhenBlank: true);
+            }
+            if (_period != _periodAtLoad)
+            {
+                SetScalar(root, "period", _period, removeWhenBlank: true);
+            }
+            if (_stack != _stackAtLoad)
+            {
+                SetSequence(root, "stack", ParseCommaList(_stack));
+            }
+            if (_featured != _featuredAtLoad)
+            {
+                SetScalar(root, "featured", _featured ? "true" : "false");
+            }
+        }
+
+        if ((IsPostFile || IsPageFile || IsNoteFile) && _tagsText != _tagsTextAtLoad)
+        {
+            SetSequence(root, "tags", ParseCommaList(_tagsText));
+        }
+
+        if (IsPostFile || IsNoteFile)
+        {
             SetScalar(root, "publishedAt", _publishedAt, removeWhenBlank: true);
-            if (refreshUpdatedAt)
+            if (IsPostFile && refreshUpdatedAt)
             {
                 SetScalar(root, "updatedAt", FormatDateTime(Time.GetUtcNow()));
             }
@@ -141,12 +181,10 @@ public partial class ContentEditor
             SetScalar(root, "template", string.IsNullOrWhiteSpace(_template) ? "normal" : _template);
             SetScalar(root, "order", _order.ToString(CultureInfo.InvariantCulture));
             SetScalar(root, "showInNavigation", _showInNavigation ? "true" : "false");
-            SetScalar(root, "cover", _coverPath, removeWhenBlank: true);
-            if (!string.Equals(_tagsText, _tagsTextAtLoad, StringComparison.Ordinal))
-            {
-                SetSequence(root, "tags", ParseCommaList(_tagsText));
-            }
+        }
 
+        if (IsPageFile || IsWorkFile)
+        {
             if (!string.Equals(_linksText, _linksTextAtLoad, StringComparison.Ordinal))
             {
                 var links = ParseLinksText(_linksText);
@@ -198,6 +236,8 @@ public partial class ContentEditor
         {
             return ContentKind.Work;
         }
+
+        if (normalized.StartsWith("notes/", StringComparison.OrdinalIgnoreCase)) return ContentKind.Note;
 
         return normalized.StartsWith("posts/", StringComparison.OrdinalIgnoreCase) ? ContentKind.Post : null;
     }

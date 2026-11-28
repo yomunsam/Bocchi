@@ -128,7 +128,7 @@ public partial class ContentEditor
         try
         {
             var originalPath = savePath.Replace('\\', '/');
-            var saved = await Editor.SaveAsync(savePath, yamlToSave, _markdown, allowPathRename: !_pathLockedAtLoad);
+            var saved = await Editor.SaveAsync(savePath, yamlToSave, _markdown, allowPathRename: !IsNoteFile && !_pathLockedAtLoad);
             await Scanner.ScanAsync();
             if (!string.Equals(originalPath, saved.RelativePath, StringComparison.Ordinal))
             {
@@ -238,9 +238,12 @@ public partial class ContentEditor
     /// <summary>按当前内容类型载入写作页所需的下拉选项。</summary>
     private async Task LoadEditorOptionsAsync()
     {
+        await LoadCoverImagesAsync();
         _postCategories = IsPostFile
             ? FlattenCategoryOptions((await Categories.GetAsync(ContentKind.Post)).Roots)
             : [];
+
+        _workCategories = IsWorkFile ? FlattenCategoryOptions((await Categories.GetAsync(ContentKind.Work)).Roots) : [];
 
         if (!IsPageFile)
         {

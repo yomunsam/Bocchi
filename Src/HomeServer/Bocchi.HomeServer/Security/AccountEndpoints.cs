@@ -2,10 +2,13 @@ using Bocchi.HomeServer.Components.Pages.Auth;
 using Bocchi.HomeServer.Data;
 using Bocchi.HomeServer.Services;
 
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace Bocchi.HomeServer.Security;
 
@@ -14,6 +17,12 @@ namespace Bocchi.HomeServer.Security;
 /// </summary>
 public static class AccountEndpoints
 {
+    /// <summary>区分显式绑定与匿名外部登录的受保护票据标记。</summary>
+    private const string ExternalLinkPurpose = "Bocchi.ExternalLogin.Link";
+
+    /// <summary>外部身份提供方完成验证后，返回已登录账户的绑定处理。</summary>
+    private const string ExternalLinkCallbackPath = "/Account/ExternalLogin/LinkCallback";
+
     /// <summary>注册账户与 Setup 相关端点。</summary>
     public static IEndpointRouteBuilder MapBocchiAccountEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -28,6 +37,8 @@ public static class AccountEndpoints
         endpoints.MapPost("/Account/Logout", LogoutAsync).RequireAuthorization();
         endpoints.MapPost("/Account/ExternalLogin", BeginExternalLoginAsync).AllowAnonymous().DisableAntiforgery();
         endpoints.MapGet("/Account/ExternalLoginCallback", CompleteExternalLoginAsync).AllowAnonymous();
+        endpoints.MapPost("/Account/ExternalLogin/Link", BeginExternalLinkAsync).RequireAuthorization().DisableAntiforgery();
+        endpoints.MapGet(ExternalLinkCallbackPath, CompleteExternalLinkAsync).RequireAuthorization();
 
         return endpoints;
     }
@@ -196,13 +207,19 @@ public static class AccountEndpoints
     }
 
     private static async Task<IResult> CompleteExternalLoginAsync(
+        HttpContext context,
         [FromQuery(Name = "returnUrl")] string? returnUrl,
         SignInManager<BocchiUser> signInManager,
         DashboardLocalizationService localization)
     {
         var info = await signInManager.GetExternalLoginInfoAsync().ConfigureAwait(false);
-        if (info is null)
+        if (info is null || IsExternalLink(info))
         {
+            if (info is not null)
+            {
+                await context.SignOutAsync(IdentityConstants.ExternalScheme).ConfigureAwait(false);
+            }
+
             return RedirectToLogin(returnUrl, localization["login.error.externalMissing"]);
         }
 
@@ -218,6 +235,94 @@ public static class AccountEndpoints
 
         return RedirectToLogin(returnUrl, localization["login.error.externalLoginNotLinked"]);
     }
+
+    private static async Task<IResult> BeginExternalLinkAsync(
+        HttpContext context,
+        [FromForm] string provider,
+        ExternalLoginSettingsService settings,
+        UserManager<BocchiUser> users,
+        SignInManager<BocchiUser> signInManager)
+    {
+        if (RejectCrossSiteFormPost(context) is { } rejected)
+        {
+            return rejected;
+        }
+
+        var userId = users.GetUserId(context.User);
+        if (string.IsNullOrEmpty(userId) ||
+            await users.FindByIdAsync(userId).ConfigureAwait(false) is not { IsDisabled: false })
+        {
+            return Results.Forbid();
+        }
+
+        var ready = await settings.ListReadyForLoginAsync(context.RequestAborted).ConfigureAwait(false);
+        var scheme = ready.FirstOrDefault(candidate => string.Equals(candidate.ProviderKey, provider, StringComparison.OrdinalIgnoreCase))?.ProviderKey;
+        if (scheme is null)
+        {
+            return RedirectToUsers("providerNotReady");
+        }
+
+        await context.SignOutAsync(IdentityConstants.ExternalScheme).ConfigureAwait(false);
+        var properties = signInManager.ConfigureExternalAuthenticationProperties(scheme, ExternalLinkCallbackPath, userId);
+        properties.Items[ExternalLinkPurpose] = "true";
+        return Results.Challenge(properties, [scheme]);
+    }
+
+    private static async Task<IResult> CompleteExternalLinkAsync(
+        HttpContext context,
+        UserManager<BocchiUser> users,
+        SignInManager<BocchiUser> signInManager)
+    {
+        try
+        {
+            var currentUserId = users.GetUserId(context.User);
+            if (string.IsNullOrEmpty(currentUserId) ||
+                await users.FindByIdAsync(currentUserId).ConfigureAwait(false) is not { IsDisabled: false } currentUser)
+            {
+                return RedirectToUsers("externalMissing");
+            }
+
+            // Identity 用发起绑定时的用户 ID 验证临时凭据，避免登录用户变更后接管回调。
+            var info = await signInManager.GetExternalLoginInfoAsync(currentUserId).ConfigureAwait(false);
+            if (info is null || !IsExternalLink(info))
+            {
+                return RedirectToUsers("externalMissing");
+            }
+
+            var linkedUser = await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey).ConfigureAwait(false);
+            if (linkedUser is not null)
+            {
+                return RedirectToUsers(linkedUser.Id == currentUserId ? "alreadyLinked" : "conflict");
+            }
+
+            try
+            {
+                var result = await users.AddLoginAsync(currentUser, info).ConfigureAwait(false);
+                if (result.Succeeded)
+                {
+                    return RedirectToUsers("success");
+                }
+
+                var conflictCode = users.ErrorDescriber.LoginAlreadyAssociated().Code;
+                return RedirectToUsers(result.Errors.Any(error => error.Code == conflictCode) ? "conflict" : "failed");
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteExtendedErrorCode: 1555 or 2067 })
+            {
+                // 两个回调并发时，Identity 表的唯一键仍会保护凭据的既有归属。
+                return RedirectToUsers("conflict");
+            }
+        }
+        finally
+        {
+            await context.SignOutAsync(IdentityConstants.ExternalScheme).ConfigureAwait(false);
+        }
+    }
+
+    private static bool IsExternalLink(ExternalLoginInfo info)
+        => info.AuthenticationProperties?.Items.ContainsKey(ExternalLinkPurpose) == true;
+
+    private static IResult RedirectToUsers(string outcome)
+        => Results.LocalRedirect($"/Admin/Users?message=settings.users.link.{outcome}");
 
     private static IResult SetPublicUiLanguage(
         HttpContext context,
@@ -347,32 +452,39 @@ public static class AccountEndpoints
 
     /// <summary>对仍禁用 antiforgery token 的账户表单做同源守卫；缺少浏览器元数据时保留本地测试和 CLI 客户端兼容性。</summary>
     private static IResult? RejectCrossSiteFormPost(HttpContext context)
+        => IsCrossSiteFormPost(context) ? Results.BadRequest() : null;
+
+    /// <summary>判断表单 POST 的浏览器来源是否跨站或与当前站点不同源。</summary>
+    internal static bool IsCrossSiteFormPost(HttpContext context)
     {
-        var fetchSite = context.Request.Headers["Sec-Fetch-Site"].ToString();
-        if (string.Equals(fetchSite, "cross-site", StringComparison.OrdinalIgnoreCase))
+        var headers = context.Request.Headers;
+        if (headers["Sec-Fetch-Site"].Any(value => string.Equals(value, "cross-site", StringComparison.OrdinalIgnoreCase)))
         {
-            return Results.BadRequest();
+            return true;
         }
 
-        var origin = context.Request.Headers.Origin.ToString();
-        if (!string.IsNullOrWhiteSpace(origin) && !IsSameOrigin(context, origin))
+        if (headers.TryGetValue("Origin", out var origins) &&
+            (origins.Count != 1 || !IsSameOrigin(context, origins.ToString(), originHeader: true)))
         {
-            return Results.BadRequest();
+            return true;
         }
 
-        var referer = context.Request.Headers.Referer.ToString();
-        if (!string.IsNullOrWhiteSpace(referer) && !IsSameOrigin(context, referer))
-        {
-            return Results.BadRequest();
-        }
-
-        return null;
+        var referer = headers.Referer.ToString();
+        return !string.IsNullOrWhiteSpace(referer) && !IsSameOrigin(context, referer);
     }
 
     /// <summary>比较请求来源是否与当前 Host 同源；用于补足没有 antiforgery token 的 SSR 表单边界。</summary>
-    private static bool IsSameOrigin(HttpContext context, string value)
+    private static bool IsSameOrigin(HttpContext context, string value, bool originHeader = false)
     {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri))
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("http" or "https")
+            || !uri.IsWellFormedOriginalString()
+            || uri.UserInfo.Length != 0)
+        {
+            return false;
+        }
+
+        if (originHeader && value.AsSpan(value.IndexOf("://", StringComparison.Ordinal) + 3).IndexOfAny("/\\?#") >= 0)
         {
             return false;
         }

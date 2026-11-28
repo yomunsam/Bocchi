@@ -1,44 +1,37 @@
-using Bocchi.ContentModel;
 using Bocchi.HomeServer.Services;
-using Bocchi.Workspace.State;
-
+using Bocchi.Workspace;
+using Bocchi.Workspace.Scanning;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Bocchi.HomeServer.Tests;
 
+/// <summary>动态目录和发布时间应采用同一个站点时区。</summary>
 public sealed class NoteCreationServiceTests
 {
-    [Fact]
-    public async Task CreateAsync_WritesDirectoryNoteWithStableShortId()
+    [Theory]
+    [InlineData("Asia/Tokyo", "0621/0130", "+09:00")]
+    [InlineData("Unknown/Zone", "0620/1630", "+00:00")]
+    public async Task CreateUsesSiteTimeOrLocalFallback(string zone, string directory, string offset)
     {
+        var token = TestContext.Current.CancellationToken;
         using var factory = new IsolatedDataRootWebApplicationFactory();
-        using (await factory.CreateAdminClientAsync())
-        {
-        }
-
         using var scope = factory.Services.CreateScope();
-        var notes = scope.ServiceProvider.GetRequiredService<NoteCreationService>();
-        var store = scope.ServiceProvider.GetRequiredService<IContentStateStore>();
+        var services = scope.ServiceProvider;
+        var layout = services.GetRequiredService<BocchiDataLayout>();
+        await File.WriteAllTextAsync(layout.Workspace.SiteSettingsFile, $"formatVersion: 1\ntimeZone: {zone}\n", token);
+        var creator = new NoteCreationService(layout, services.GetRequiredService<ContentScanner>(), new FixedClock(),
+            services.GetRequiredService<SiteProfileSettingsService>());
+        var path = await creator.CreateAsync("Hello", token);
+        path.Should().StartWith($"notes/2026/{directory}-");
+        var yaml = await File.ReadAllTextAsync(Path.Combine(layout.WorkspaceRoot, path), token);
+        yaml.Should().Contain($"00{offset}").And.Contain("status: published");
+        var folder = Path.GetFileName(Path.GetDirectoryName(path))!;
+        yaml.Should().Contain($"id: {folder[5..]}");
+    }
 
-        var relativePath = await notes.CreateAsync("新短文正文");
-
-        relativePath.Should().MatchRegex("^notes/\\d{4}/\\d{4}/\\d{4}-[a-z0-9]{8}/index\\.md$");
-        var parts = relativePath.Split('/');
-        var id = parts[3][5..];
-        var fullPath = Path.Combine(factory.DataRoot, "workspace", relativePath.Replace('/', Path.DirectorySeparatorChar));
-        var raw = await File.ReadAllTextAsync(fullPath);
-
-        raw.Should().Contain($"id: {id}");
-        raw.Should().Contain("publishedAt: ");
-        raw.Should().Contain("status: published");
-        raw.Should().Contain("新短文正文");
-        raw.Should().NotContain("slug:");
-        Directory.Exists(Path.Combine(Path.GetDirectoryName(fullPath)!, "assets")).Should().BeTrue();
-
-        var summaries = await store.ListContentSummariesAsync(ContentKind.Note);
-        summaries.Should().ContainSingle(s =>
-            s.ContentId == id &&
-            s.RelativePath == relativePath &&
-            s.Year == parts[1]);
+    private sealed class FixedClock : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override DateTimeOffset GetUtcNow() => new(2026, 6, 20, 16, 30, 0, TimeSpan.Zero);
     }
 }

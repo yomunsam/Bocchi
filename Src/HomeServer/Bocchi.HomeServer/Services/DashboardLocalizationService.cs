@@ -16,6 +16,7 @@ public sealed class DashboardLocalizationService
     [
         new() { Code = "en-US", NativeName = "English", EnglishName = "English" },
         new() { Code = "zh-CN", NativeName = "简体中文", EnglishName = "Simplified Chinese" },
+        new() { Code = "ja-JP", NativeName = "日本語", EnglishName = "Japanese" },
     ];
 
     /// <summary>Dashboard JSON 文案使用 Web 默认 JSON 选项，便于后续保持 camelCase 资源结构。</summary>

@@ -9,6 +9,7 @@
 @inject BocchiDataLayout Layout
 @inject IContentStateStore Store
 @inject IContentRepository Repository
+@inject SiteProfileSettingsService SiteProfile
 @inject ContentScanner Scanner
 @inject ContentWorkspaceRemoteService WorkspaceRemotes
 @inject GitProviderConnectionService GitConnections
@@ -115,18 +116,18 @@
         </section>
 
         <aside class="bocchi-panel bocchi-panel--soft" aria-labelledby="status-heading">
-            <h2 id="status-heading">Site check</h2>
+            <h2 id="status-heading">@I18n["workspace.check.title"]</h2>
             <dl class="bocchi-meta-list">
                 <div>
-                    <dt>最近运行</dt>
-                    <dd>@(_lastRun is null ? "No check yet" : $"#{_lastRun.Id} · {_lastRun.Status}")</dd>
+                    <dt>@I18n["workspace.check.last"]</dt>
+                    <dd>@(_lastRun is null ? I18n["workspace.check.none"] : $"#{_lastRun.Id} · {_lastRun.Status}")</dd>
                 </div>
                 <div>
-                    <dt>文件 / 内容项</dt>
+                    <dt>@I18n["workspace.check.counts"]</dt>
                     <dd>@(_lastRun is null ? "—" : $"{_lastRun.FilesScanned} / {_lastRun.ItemsLoaded}")</dd>
                 </div>
                 <div>
-                    <dt>错误 / 警告</dt>
+                    <dt>@I18n["workspace.check.errors"]</dt>
                     <dd>@(_lastRun is null ? "—" : $"{_lastRun.ErrorCount} / {_lastRun.WarningCount}")</dd>
                 </div>
                 <div>
@@ -135,10 +136,25 @@
                 </div>
             </dl>
 
+            @if (_gitStatus is { IsRepository: true } status)
+            {
+                <p><code>@status.CurrentBranch</code> · <code>@(status.HeadCommitSha ?? I18n["workspace.git.noCommit"])</code></p>
+                @if (status.DirtyFileCount > 0)
+                {
+                    <form class="bocchi-form-grid" @onsubmit="CommitAsync" @onsubmit:preventDefault>
+                        <label>@I18n["workspace.git.message"]<input type="text" @bind="_commitMessage" /></label>
+                        <button type="submit" disabled="@_busy">@I18n["workspace.git.commit"]</button>
+                    </form>
+                }
+                @if (_commitFeedback is not null)
+                {
+                    <p role="status">@_commitFeedback</p>
+                }
+            }
+
             @if (_gitStatus is not null && !_gitStatus.IsRepository)
             {
-                <p>Workspace 还不是 Git 仓库。</p>
-                <button type="button" @onclick="InitGitAsync" disabled="@_busy">Init Git</button>
+                <button type="button" @onclick="InitGitAsync" disabled="@_busy">@I18n["workspace.git.init"]</button>
             }
         </aside>
     </div>
@@ -217,7 +233,7 @@
         </div>
         @if (!string.IsNullOrWhiteSpace(_remoteMessage))
         {
-            <p class="@RemoteMessageClass()">@_remoteMessage</p>
+            <p role="status" class="@RemoteMessageClass()">@_remoteMessage</p>
         }
     </section>
 
@@ -377,6 +393,47 @@
         }
     }
 
+    private string _commitMessage = string.Empty;
+    private string? _commitFeedback;
+
+    /// <summary>用站点作者提交整个工作区，再扫描内容并刷新当前页面。</summary>
+    private async Task CommitAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            _gitStatus = await Repository.GetStatusAsync();
+            if (_gitStatus is not { IsRepository: true, DirtyFileCount: > 0 })
+            {
+                _commitFeedback = I18n["workspace.git.clean"];
+                return;
+            }
+
+            var settings = await SiteProfile.GetExtendedSettingsAsync();
+            var name = settings.AuthorName ?? (await SiteProfile.GetAsync()).SiteName;
+            var author = new ContentRepositoryAuthor(name, settings.AuthorEmail ?? "bocchi@local");
+            var sha = await Repository.CommitAllAsync(string.IsNullOrWhiteSpace(_commitMessage) ? "Update content" : _commitMessage.Trim(), author);
+            _commitMessage = string.Empty;
+            _remoteMessage = null;
+            _commitFeedback = I18n[sha is null ? "workspace.git.clean" : "workspace.git.committed"];
+            await Scanner.ScanAsync();
+            await RefreshAsync();
+        }
+        catch (Exception)
+        {
+            _commitFeedback = I18n["workspace.git.commitFailed"];
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
     /// <summary>把内容 workspace 初始化为独立 Git 仓库。</summary>
     private async Task InitGitAsync()
     {
@@ -457,6 +514,13 @@
 
         await RunRemoteActionAsync(async () =>
         {
+            _gitStatus = await Repository.GetStatusAsync();
+            if (_gitStatus.DirtyFileCount > 0)
+            {
+                _remoteMessage = I18n["workspace.git.commitBeforePull"];
+                return;
+            }
+
             var result = await WorkspaceRemotes.PullFastForwardAsync(remote.Id);
             _remoteMessage = result.Message;
         });
@@ -472,6 +536,13 @@
 
         await RunRemoteActionAsync(async () =>
         {
+            _gitStatus = await Repository.GetStatusAsync();
+            if (_gitStatus.DirtyFileCount > 0)
+            {
+                _remoteMessage = I18n["workspace.git.commitBeforePush"];
+                return;
+            }
+
             var result = await WorkspaceRemotes.PushAsync(remote.Id);
             _remoteMessage = result.Message;
         });
@@ -678,17 +749,17 @@
     {
         if (_gitStatus is null)
         {
-            return "Checking...";
+            return I18n["workspace.git.checking"];
         }
 
         if (!_gitStatus.IsRepository)
         {
-            return "Not initialized";
+            return I18n["workspace.git.uninitialized"];
         }
 
         return _gitStatus.DirtyFileCount == 0
-            ? "Clean"
-            : $"{_gitStatus.DirtyFileCount} changed files";
+            ? I18n["workspace.git.clean"]
+            : string.Format(System.Globalization.CultureInfo.CurrentCulture, I18n["workspace.git.changedFormat"], _gitStatus.DirtyFileCount);
     }
 
     /// <summary>Workspace 总览中的内容展示组。</summary>

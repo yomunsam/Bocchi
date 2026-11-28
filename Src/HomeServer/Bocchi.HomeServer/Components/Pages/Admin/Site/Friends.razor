@@ -1,0 +1,171 @@
+@page "/Admin/Site/Friends"
+@using Bocchi.ContentModel
+@inject FriendLinksService FriendsService
+@inject DashboardLocalizationService I18n
+
+<PageTitle>@I18n["friends.title"] · Bocchi</PageTitle>
+<article class="bocchi-shell bocchi-shell--dashboard">
+    <header class="bocchi-page-intro">
+        <h1>@I18n["friends.title"]</h1>
+        <button type="button" @onclick="() => Edit(null)" disabled="@(_snapshot is null || _busy)">
+            <Blazicon Svg="Lucide.Plus" /> @I18n["friends.add"]
+        </button>
+    </header>
+    @if (_error is not null && !_editing && _deleteIndex is null)
+    {
+        <p role="alert">@I18n[_error]</p>
+    }
+    @if (_snapshot is not null)
+    {
+        <section class="bocchi-panel">
+            @if (_snapshot.Links.Count == 0)
+            {
+                <p>@I18n["friends.empty"]</p>
+            }
+            @for (int i = 0; i < _snapshot.Links.Count; i++)
+            {
+                var index = i;
+                var link = _snapshot.Links[index];
+                <BocchiListRow Title="@link.Name">
+                    <ChildContent>
+                        <div class="friend-details">
+                            @if (AvatarUrl(link.Avatar?.Path) is { } avatar)
+                            {
+                                <img src="@avatar" alt="" width="36" height="36" />
+                            }
+                            else
+                            {
+                                <span aria-hidden="true" class="friend-initial">@System.Globalization.StringInfo.GetNextTextElement(link.Name)</span>
+                            }
+                            <span>@link.Url</span>
+                        </div>
+                        @if (!string.IsNullOrEmpty(link.Description)) { <p>@link.Description</p> }
+                    </ChildContent>
+                    <Metadata>
+                        <span>@link.Order</span>
+                        <BocchiStatusPill Tone='@(link.Status == ContentStatus.Published ? "success" : "neutral")'>@StatusText(link.Status)</BocchiStatusPill>
+                        @foreach (var tag in link.Tags) { <span>@tag</span> }
+                    </Metadata>
+                    <Action>
+                        <div class="friend-actions">
+                            <select aria-label='@I18n["friends.status"]' value="@link.Status" disabled="@_busy"
+                                    @onchange="e => ChangeStatusAsync(index, e)">
+                                @foreach (var status in Enum.GetValues<ContentStatus>()) { <option value="@status">@StatusText(status)</option> }
+                            </select>
+                            <button type="button" class="secondary" aria-label='@I18n["friends.up"]' disabled="@(index == 0 || _busy)" @onclick="() => MoveAsync(index, -1)"><Blazicon Svg="Lucide.ArrowUp" /></button>
+                            <button type="button" class="secondary" aria-label='@I18n["friends.down"]' disabled="@(index == _snapshot.Links.Count - 1 || _busy)" @onclick="() => MoveAsync(index, 1)"><Blazicon Svg="Lucide.ArrowDown" /></button>
+                            <button type="button" class="secondary" disabled="@_busy" @onclick="() => Edit(index)">@I18n["friends.edit"]</button>
+                            <button type="button" class="secondary" disabled="@_busy" @onclick="() => ConfirmDelete(index)">@I18n["friends.delete"]</button>
+                        </div>
+                    </Action>
+                </BocchiListRow>
+            }
+        </section>
+    }
+</article>
+
+<BocchiDialog Open="@_editing" Title='@I18n[_editIndex.HasValue ? "friends.edit" : "friends.add"]' PrimaryText='@I18n["friends.save"]'
+             SecondaryText='@I18n["friends.cancel"]' PrimaryDisabled="@_busy" OnPrimary="SaveAsync" OnSecondary="Close" OnDismiss="Close">
+    <div class="friend-form">
+        <label>@I18n["friends.name"]<input required @bind="_name" /></label>
+        <label>@I18n["friends.url"]<input required type="url" @bind="_url" /></label>
+        <label>@I18n["friends.description"]<textarea @bind="_description"></textarea></label>
+        <label>@I18n["friends.tags"]<input @bind="_tags" /></label>
+        <label>@I18n["friends.avatar"]<input @bind="_avatar" /></label>
+        @if (AvatarUrl(_avatar) is { } preview) { <img src="@preview" alt="" width="48" height="48" /> }
+        <label>@I18n["friends.upload"]<InputFile accept=".png,.jpg,.jpeg,.webp,.gif,.svg,.avif" OnChange="UploadAsync" disabled="@_busy" /></label>
+        <label>@I18n["friends.status"]<select @bind="_status">
+            @foreach (var status in Enum.GetValues<ContentStatus>()) { <option value="@status">@StatusText(status)</option> }
+        </select></label>
+        @if (_error is not null) { <p role="alert">@I18n[_error]</p> }
+    </div>
+</BocchiDialog>
+<BocchiDialog Open="@_deleteIndex.HasValue" Title='@I18n["friends.confirmDelete"]' PrimaryText='@I18n["friends.delete"]'
+             SecondaryText='@I18n["friends.cancel"]' PrimaryDisabled="@_busy" OnPrimary="DeleteAsync" OnSecondary="Close" OnDismiss="Close">
+    <p>@(_deleteIndex is int n ? _snapshot?.Links[n].Name : null)</p>
+    @if (_error is not null) { <p role="alert">@I18n[_error]</p> }
+</BocchiDialog>
+
+@code {
+    private FriendLinksSnapshot? _snapshot;
+    private int? _editIndex, _deleteIndex;
+    private bool _editing, _busy;
+    private string? _error;
+    private string _name = "", _url = "", _avatar = "", _description = "", _tags = "";
+    private ContentStatus _status;
+
+    protected override async Task OnInitializedAsync()
+        => await RunAsync(async () => _snapshot = await FriendsService.ReadAsync());
+
+    private string StatusText(ContentStatus status) => I18n[$"friends.{status.ToString().ToLowerInvariant()}"];
+
+    private static string? AvatarUrl(string? path)
+    {
+        if (path?.StartsWith("assets/", StringComparison.Ordinal) == true)
+            return "/Admin/Site/Friends/Avatar/" + Uri.EscapeDataString(path[7..]);
+        return Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" ? uri.AbsoluteUri : null;
+    }
+
+    private void Edit(int? index)
+    {
+        var link = index.HasValue ? _snapshot!.Links[index.Value] : null;
+        _editIndex = index;
+        _name = link?.Name ?? "";
+        _url = link?.Url ?? "";
+        _avatar = link?.Avatar?.Path ?? "";
+        _description = link?.Description ?? "";
+        _tags = string.Join(", ", link?.Tags ?? []);
+        _status = link?.Status ?? ContentStatus.Published;
+        _error = null;
+        _editing = true;
+    }
+
+    private void ConfirmDelete(int index) { _error = null; _deleteIndex = index; }
+    private void Close() { if (!_busy) { _editing = false; _deleteIndex = null; _error = null; } }
+
+    private Task SaveAsync() => ChangeAsync(() => FriendsService.SaveAsync(_snapshot!.Revision, _editIndex,
+        new FriendLink { Name = _name, Url = _url, Description = _description, Status = _status,
+            Avatar = string.IsNullOrWhiteSpace(_avatar) ? null : new MediaReference(_avatar),
+            Tags = _tags.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) }));
+
+    private Task MoveAsync(int index, int direction) => ChangeAsync(() => FriendsService.MoveAsync(_snapshot!.Revision, index, direction));
+    private Task DeleteAsync() => ChangeAsync(() => FriendsService.DeleteAsync(_snapshot!.Revision, _deleteIndex!.Value));
+    private Task ChangeStatusAsync(int index, ChangeEventArgs args) =>
+        Enum.TryParse<ContentStatus>(args.Value?.ToString(), out var status)
+            ? ChangeAsync(() => FriendsService.SaveAsync(_snapshot!.Revision, index, _snapshot.Links[index] with { Status = status }))
+            : Task.CompletedTask;
+
+    private Task UploadAsync(InputFileChangeEventArgs args) => RunAsync(async () =>
+    {
+        if (args.File.Size > FriendLinksService.MaxAvatarBytes) throw new InvalidDataException("friends.avatarTooLarge");
+        await using var stream = args.File.OpenReadStream(FriendLinksService.MaxAvatarBytes);
+        _avatar = await FriendsService.UploadAvatarAsync(args.File.Name, stream);
+    });
+
+    private Task ChangeAsync(Func<Task> action) => RunAsync(async () =>
+    {
+        await action();
+        _editing = false;
+        _deleteIndex = null;
+        _snapshot = await FriendsService.ReadAsync();
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (_busy) return;
+        _busy = true;
+        _error = null;
+        try { await action(); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _error = ex.Message.StartsWith("friends.", StringComparison.Ordinal) ? ex.Message : "friends.failed";
+            if (_error == "friends.conflict")
+            {
+                _editing = false;
+                _deleteIndex = null;
+                _snapshot = await FriendsService.ReadAsync();
+            }
+        }
+        finally { _busy = false; }
+    }
+}

@@ -109,7 +109,21 @@ public partial class ContentEditor
         }
     }
 
-    /// <summary>Post 分类字段。</summary>
+    /// <summary>载入时的封面路径，用于判断用户是否编辑过封面。</summary>
+    private string _coverAtLoad = string.Empty;
+    private string _roleAtLoad = string.Empty;
+    private string _periodAtLoad = string.Empty;
+    private bool _featuredAtLoad;
+    private string _role = string.Empty;
+    private string _period = string.Empty;
+    private string _stack = string.Empty;
+    private string _stackAtLoad = string.Empty;
+    private string? _noteId;
+    private bool _featured;
+    private bool IsNoteFile => CurrentKind() == ContentKind.Note;
+    private IReadOnlyList<CategoryOption> _workCategories = [];
+    private IReadOnlyList<CategoryOption> CurrentCategories => IsWorkFile ? _workCategories : _postCategories;
+    private string _categoryAtLoad = string.Empty;
     private string _category = string.Empty;
 
     /// <summary>Post 标签字段，UI 使用逗号分隔，保存时写回 YAML sequence。</summary>
@@ -225,9 +239,9 @@ public partial class ContentEditor
         !_pageTemplates.Any(template => string.Equals(template.Name, _template, StringComparison.Ordinal));
 
     /// <summary>当前 Post category 是否已经不在类别树中。</summary>
-    private bool CategoryUnavailable => IsPostFile &&
+    private bool CategoryUnavailable => (IsPostFile || IsWorkFile) &&
         !string.IsNullOrWhiteSpace(_category) &&
-        !_postCategories.Any(category => string.Equals(category.Slug, _category, StringComparison.Ordinal));
+        !CurrentCategories.Any(category => string.Equals(category.Slug, _category, StringComparison.Ordinal));
 
     /// <summary>当前 frontmatter status 归一化后的枚举值。</summary>
     private ContentStatus CurrentStatus => NormalizeStatus(_status);
@@ -273,6 +287,7 @@ public partial class ContentEditor
     {
         ContentKind.Page => Text("contentEditor.kind.page"),
         ContentKind.Work => Text("contentEditor.kind.work"),
+        ContentKind.Note => Text("contentEditor.field.note"),
         _ => Text("contentEditor.kind.post"),
     };
 
@@ -281,6 +296,7 @@ public partial class ContentEditor
     {
         ContentKind.Page => "/Admin/Pages",
         ContentKind.Work => "/Admin/Works",
+        ContentKind.Note => "/Admin/Notes",
         ContentKind.Post => "/Admin/Posts",
         _ => "/Admin/Content",
     };

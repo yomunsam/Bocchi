@@ -195,40 +195,51 @@
     }
     else
     {
+        @if (!string.IsNullOrWhiteSpace(_saveMessage))
+        {
+            <p class="bocchi-editor-save-message" role="status">@_saveMessage</p>
+        }
         <div class="bocchi-editor-layout" data-mobile-pane="@MobilePaneCss">
             <section class="bocchi-writing-surface" aria-labelledby="writing-heading">
                 <div class="bocchi-writing-surface__sheet">
                 <section class="bocchi-writing-card" aria-labelledby="writing-heading">
                     @* writing-card 不再重复 kind 与路径：页面顶部的 commandbar kicker 已经包含了这些信息。 *@
-                    <label class="bocchi-title-field">
-                        <span class="bocchi-visually-hidden">@Text("contentEditor.field.title.aria")</span>
-                        <input id="writing-heading"
-                               type="text"
-                               value="@_title"
-                               @oninput="OnTitleInput"
-                               placeholder="@TitlePlaceholder" />
-                    </label>
-                    @* 零高度 sentinel：滚过标题区后顶栏切换为 mirror 标题。 *@
-                    <div @ref="_titleScrollAnchor" class="bocchi-editor-title-anchor" aria-hidden="true"></div>
-                    <details class="bocchi-summary-details">
-                        <summary class="bocchi-summary-details__summary">
-                            <span class="bocchi-details-chevron" aria-hidden="true">
-                                <Blazicon Svg="Lucide.ChevronRight" />
-                            </span>
-                            <span class="bocchi-summary-details__label">@Text("contentEditor.field.summary")</span>
-                            @if (!HasSummaryPreview)
-                            {
-                                <small>@Text("contentEditor.field.summaryOptional")</small>
-                            }
-                            else
-                            {
-                                <span class="bocchi-summary-details__preview">@SummaryPreviewLine</span>
-                            }
-                        </summary>
-                        <textarea @bind="_summary"
-                                  @bind:event="oninput"
-                                  placeholder='@Text("contentEditor.field.summaryPlaceholder")'></textarea>
-                    </details>
+                    @if (IsNoteFile)
+                    {
+                        <h1 id="writing-heading" @ref="_titleScrollAnchor">@Text("contentEditor.field.note")</h1>
+                    }
+                    else
+                    {
+                        <label class="bocchi-title-field">
+                            <span class="bocchi-visually-hidden">@Text("contentEditor.field.title.aria")</span>
+                            <input id="writing-heading"
+                                   type="text"
+                                   value="@_title"
+                                   @oninput="OnTitleInput"
+                                   placeholder="@TitlePlaceholder" />
+                        </label>
+                        @* 零高度 sentinel：滚过标题区后顶栏切换为 mirror 标题。 *@
+                        <div @ref="_titleScrollAnchor" class="bocchi-editor-title-anchor" aria-hidden="true"></div>
+                        <details class="bocchi-summary-details">
+                            <summary class="bocchi-summary-details__summary">
+                                <span class="bocchi-details-chevron" aria-hidden="true">
+                                    <Blazicon Svg="Lucide.ChevronRight" />
+                                </span>
+                                <span class="bocchi-summary-details__label">@Text("contentEditor.field.summary")</span>
+                                @if (!HasSummaryPreview)
+                                {
+                                    <small>@Text("contentEditor.field.summaryOptional")</small>
+                                }
+                                else
+                                {
+                                    <span class="bocchi-summary-details__preview">@SummaryPreviewLine</span>
+                                }
+                            </summary>
+                            <textarea @bind="_summary"
+                                      @bind:event="oninput"
+                                      placeholder='@Text("contentEditor.field.summaryPlaceholder")'></textarea>
+                        </details>
+                    }
                     @if (TemplateUnavailable)
                     {
                         <p class="bocchi-template-selector__warning">
@@ -296,10 +307,6 @@
                         </div>
                     </dl>
                     <p>@DiffSummary</p>
-                    @if (!string.IsNullOrWhiteSpace(_saveMessage))
-                    {
-                        <p class="bocchi-editor-save-message">@_saveMessage</p>
-                    }
                 </details>
 
                 @if (SupportsLanguageVersions)
@@ -405,40 +412,49 @@
                         <span class="bocchi-editor-details-summary__label">@Text("contentEditor.settings.title")</span>
                     </summary>
                     <div class="bocchi-editor-field-stack">
-                        <label class="bocchi-editor-field">
-                            @Text("contentEditor.field.slug")
-                            <span class="bocchi-editor-slug-control">
-                                <input type="text"
-                                       value="@_slug"
-                                       disabled="@(!CanAutoChangeSlug)"
-                                       @oninput="OnSlugInput" />
-                                @if (CanShowAiSlugButton)
+                        @if (IsNoteFile)
+                        {
+                            <label class="bocchi-editor-field">@Text("contentEditor.field.noteId")
+                                <input type="text" readonly value="@_noteId" />
+                            </label>
+                        }
+                        else
+                        {
+                            <label class="bocchi-editor-field">
+                                @Text("contentEditor.field.slug")
+                                <span class="bocchi-editor-slug-control">
+                                    <input type="text"
+                                           value="@_slug"
+                                           disabled="@(!CanAutoChangeSlug)"
+                                           @oninput="OnSlugInput" />
+                                    @if (CanShowAiSlugButton)
+                                    {
+                                        <button type="button"
+                                                class="@AiSlugButtonClass"
+                                                title="@AiSlugButtonLabel"
+                                                aria-label="@AiSlugButtonLabel"
+                                                aria-busy="@_aiSlugBusy"
+                                                disabled="@(!CanUseAiSlug)"
+                                                @onclick="OpenAiSlugConfirm">
+                                            @if (_aiSlugBusy)
+                                            {
+                                                <Blazicon Svg="Lucide.LoaderCircle" />
+                                            }
+                                            else
+                                            {
+                                                <Blazicon Svg="Lucide.Sparkles" />
+                                            }
+                                        </button>
+                                    }
+                                </span>
+                                @if (_aiSlugBusy)
                                 {
-                                    <button type="button"
-                                            class="@AiSlugButtonClass"
-                                            title="@AiSlugButtonLabel"
-                                            aria-label="@AiSlugButtonLabel"
-                                            aria-busy="@_aiSlugBusy"
-                                            disabled="@(!CanUseAiSlug)"
-                                            @onclick="OpenAiSlugConfirm">
-                                        @if (_aiSlugBusy)
-                                        {
-                                            <Blazicon Svg="Lucide.LoaderCircle" />
-                                        }
-                                        else
-                                        {
-                                            <Blazicon Svg="Lucide.Sparkles" />
-                                        }
-                                    </button>
+                                    <span class="bocchi-editor-slug-status" aria-live="polite">@Text("contentEditor.slug.generating")</span>
                                 }
-                            </span>
-                            @if (_aiSlugBusy)
-                            {
-                                <span class="bocchi-editor-slug-status" aria-live="polite">@Text("contentEditor.slug.generating")</span>
-                            }
-                        </label>
+                            </label>
 
-                        @if (IsPostFile)
+                        }
+                        @if (IsPostFile || IsWorkFile)
                         {
                             <label class="bocchi-editor-field">
                                 @Text("contentEditor.field.category")
@@ -448,12 +464,30 @@
                                     {
                                         <option value="@_category">@FormatText("contentEditor.field.categoryUnavailableFormat", _category)</option>
                                     }
-                                    @foreach (var category in _postCategories)
+                                    @foreach (var category in CurrentCategories)
                                     {
                                         <option value="@category.Slug">@CategoryOptionLabel(category)</option>
                                     }
                                 </select>
                             </label>
+                        }
+                        @if (IsWorkFile)
+                        {
+                            <label class="bocchi-editor-field">@Text("contentEditor.field.role")
+                                <input @bind="_role" @bind:event="oninput" />
+                            </label>
+                            <label class="bocchi-editor-field">@Text("contentEditor.field.period")
+                                <input @bind="_period" @bind:event="oninput" />
+                            </label>
+                            <label class="bocchi-editor-field">@Text("contentEditor.field.stack")
+                                <input @bind="_stack" @bind:event="oninput" />
+                            </label>
+                            <label class="bocchi-checkbox"><input type="checkbox" @bind="_featured" />
+                                @Text("contentEditor.field.featured")
+                            </label>
+                        }
+                        @if (IsPostFile || IsNoteFile)
+                        {
                             <label class="bocchi-editor-field">
                                 @Text("contentEditor.field.tags")
                                 <input type="text"
@@ -485,13 +519,28 @@
                                     }
                                 </select>
                             </label>
-                            <label class="bocchi-editor-field">
-                                @Text("contentEditor.field.cover")
-                                <input type="text"
-                                       @bind="_coverPath"
-                                       @bind:event="oninput"
+                        }
+                        @if (IsPageFile || IsPostFile || IsWorkFile)
+                        {
+                            <label class="bocchi-editor-field">@Text("contentEditor.field.cover")
+                                <input @bind="_coverPath" @bind:event="oninput" list="cover-images"
                                        placeholder='@Text("contentEditor.field.coverPlaceholder")' />
                             </label>
+                            @if (IsPostFile || IsWorkFile)
+                            {
+                                <datalist id="cover-images">
+                                    @foreach (var asset in _coverImages)
+                                    {
+                                        <option value="@asset.RelativePath"></option>
+                                    }
+                                </datalist>
+                                <label class="bocchi-editor-field">@Text("contentEditor.field.uploadCover")
+                                    <InputFile accept=".jpg,.jpeg,.png,.gif,.webp,.avif" OnChange="UploadCoverAsync" />
+                                </label>
+                            }
+                        }
+                        @if (IsPageFile)
+                        {
                             <label class="bocchi-editor-field">
                                 @Text("contentEditor.field.tags")
                                 <input type="text"
@@ -499,6 +548,9 @@
                                        @bind:event="oninput"
                                        placeholder='@Text("contentEditor.field.tagsPlaceholder")' />
                             </label>
+                        }
+                        @if (IsPageFile || IsWorkFile)
+                        {
                             <label class="bocchi-editor-field">
                                 @Text("contentEditor.field.links")
                                 <textarea rows="3"
@@ -507,6 +559,9 @@
                                           placeholder='@Text("contentEditor.field.linksPlaceholder")'></textarea>
                                 <p class="bocchi-muted-copy">@Text("contentEditor.field.linksHelp")</p>
                             </label>
+                        }
+                        @if (IsPageFile)
+                        {
                             <label class="bocchi-editor-field">
                                 @Text("contentEditor.field.navigationOrder")
                                 <input type="number" @bind="_order" />

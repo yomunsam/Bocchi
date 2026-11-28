@@ -109,6 +109,44 @@
                                 </div>
                             </form>
                         </section>
+                        <form class="bocchi-settings-stack" @onsubmit="SaveExtendedAsync" @onsubmit:preventDefault>
+                            <section class="bocchi-panel bocchi-settings-section" aria-labelledby="settings-author-heading">
+                                <h2 id="settings-author-heading">@I18n["settings.profile.author"]</h2>
+                                <div class="bocchi-form-grid bocchi-settings-form">
+                                    <label>@I18n["settings.profile.authorName"]<input @bind="_authorName" autocomplete="name" /></label>
+                                    <label>@I18n["settings.profile.authorEmail"]<input type="email" @bind="_authorEmail" autocomplete="email" /></label>
+                                    <label>@I18n["settings.profile.authorBio"]<textarea @bind="_authorBio"></textarea></label>
+                                    <label>@I18n["settings.profile.authorAvatar"]<input @bind="_authorAvatar" /></label>
+                                </div>
+                                <h3>@I18n["settings.profile.social"]</h3>
+                                @foreach (var link in _social)
+                                {
+                                    <div class="bocchi-form-grid bocchi-settings-form" @key="link">
+                                        <label>@I18n["settings.profile.platform"]<input required @bind="link.Platform" /></label>
+                                        <label>@I18n["settings.profile.linkUrl"]<input type="url" required @bind="link.Url" /></label>
+                                        <button type="button" aria-label='@I18n["settings.profile.removeLink"]' @onclick="() => _social.Remove(link)">
+                                            <Blazicon Svg="Lucide.Trash2" />
+                                        </button>
+                                    </div>
+                                }
+                                <button type="button" @onclick="() => _social.Add(new SocialRow())">@I18n["settings.profile.addLink"]</button>
+                            </section>
+                            <section class="bocchi-panel bocchi-settings-section" aria-labelledby="settings-features-heading">
+                                <h2 id="settings-features-heading">@I18n["settings.features.title"]</h2>
+                                <div class="bocchi-form-grid bocchi-settings-form">
+                                    <label><input type="checkbox" @bind="_enableRss" /> @I18n["settings.features.rss"]</label>
+                                    <label><input type="checkbox" @bind="_enableSitemap" /> @I18n["settings.features.sitemap"]</label>
+                                    <label><input type="checkbox" @bind="_enableSearch" /> @I18n["settings.features.search"]</label>
+                                    <label>@I18n["settings.features.feedCount"]<input type="number" min="1" max="200" required @bind="_feedCount" /></label>
+                                    <label>@I18n["settings.features.robotsAllow"]<textarea @bind="_robotsAllow"></textarea></label>
+                                    <label>@I18n["settings.features.robotsDisallow"]<textarea @bind="_robotsDisallow"></textarea></label>
+                                    <div class="bocchi-inline-actions">
+                                        <button type="submit" disabled="@_extendedSaving">@I18n["settings.profile.saveExtended"]</button>
+                                        <span role="status">@_extendedFeedback</span>
+                                    </div>
+                                </div>
+                            </section>
+                        </form>
                         break;
                     case LocalizationSection:
                         <section class="bocchi-panel bocchi-settings-section" aria-labelledby="settings-localization-heading">
@@ -378,6 +416,7 @@
                         break;
                     case SystemSection:
                         <div class="bocchi-settings-system-grid">
+                            <BocchiSystemMaintenanceCard />
                             <section class="bocchi-panel bocchi-settings-section" aria-labelledby="settings-system-database-heading">
                                 <div class="bocchi-section-heading">
                                     <h2 id="settings-system-database-heading">@I18n["settings.system.databaseTitle"]</h2>

@@ -5,6 +5,9 @@
 @inject RoleManager<IdentityRole> RolesService
 @inject DashboardLocalizationService I18n
 @inject DashboardTimeFormatter Times
+@inject AuthenticationStateProvider Authentication
+@inject ExternalLoginSettingsService ExternalLogins
+@inject IServiceScopeFactory ScopeFactory
 
 <PageTitle>@I18n["settings.users.title"] · Bocchi</PageTitle>
 
@@ -20,6 +23,12 @@
         <div class="bocchi-two-column">
             <section class="bocchi-panel" aria-labelledby="users-heading">
                 <h2 id="users-heading">People</h2>
+                @if (LinkMessage is "settings.users.link.providerNotReady" or "settings.users.link.externalMissing"
+                    or "settings.users.link.conflict" or "settings.users.link.alreadyLinked"
+                    or "settings.users.link.failed" or "settings.users.link.success")
+                {
+                    <p role="status">@I18n[LinkMessage]</p>
+                }
                 @foreach (var user in _users)
                 {
                     <BocchiListRow Kicker="@(user.IsAdmin ? "Admin" : "No Dashboard access")" Title="@(user.DisplayName ?? user.UserName ?? user.Id)">
@@ -47,6 +56,19 @@
                             <button type="button" class="secondary" @onclick="() => ToggleDisabledAsync(user.Id)">
                                 @(user.IsDisabled ? "Enable" : "Disable")
                             </button>
+                            @if (user.Id == _currentUserId)
+                            {
+                                @foreach (var provider in _providers.Where(p => !user.ExternalLogins.Any(l => l.LoginProvider == p.ProviderKey)))
+                                {
+                                    <form method="post" action="/Account/ExternalLogin/Link">
+                                        <input type="hidden" name="provider" value="@provider.ProviderKey" />
+                                        <button type="submit" class="secondary">@string.Format(System.Globalization.CultureInfo.CurrentCulture, I18n["settings.users.link.action"], provider.DisplayName)</button>
+                                    </form>
+                                }
+                            }
+                            <button type="button" class="secondary" @onclick="() => OpenPasswordEditor(user.Id)">
+                                @I18n[PasswordAction(user.Id)]
+                            </button>
                             @foreach (var login in user.ExternalLogins)
                             {
                                 <button type="button" class="secondary" @onclick="() => RemoveExternalLoginAsync(user.Id, login.LoginProvider, login.ProviderKey)">
@@ -55,6 +77,27 @@
                             }
                         </Action>
                     </BocchiListRow>
+                    @if (_passwordTarget == user.Id)
+                    {
+                        <form method="post" class="bocchi-form-grid" @onsubmit="SavePasswordAsync" @onsubmit:preventDefault aria-labelledby="password-heading" @key="user.Id">
+                            <h3 id="password-heading">@I18n[PasswordAction(user.Id)] · @(user.UserName)</h3>
+                            @if (user.Id == _currentUserId && _hasLocalPassword)
+                            {
+                                <label for="current-password">@I18n["settings.users.password.current"]</label>
+                                <input id="current-password" name="currentPassword" type="password" autocomplete="current-password" required @bind="_currentPassword" />
+                            }
+                            <label for="next-password">@I18n["settings.users.password.new"]</label>
+                            <input id="next-password" name="newPassword" type="password" autocomplete="new-password" required minlength="@UsersService.Options.Password.RequiredLength" @bind="_nextPassword" />
+                            <label for="confirm-password">@I18n["settings.users.password.confirm"]</label>
+                            <input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" required @bind="_confirmPassword" />
+                            <button type="submit" disabled="@_savingPassword">@I18n[PasswordAction(user.Id)]</button>
+                        </form>
+                    }
+                    @if (_passwordFeedbackTarget == user.Id)
+                    {
+                        <p role="status">@_passwordFeedback</p>
+                    }
+
                 }
             </section>
 
@@ -102,6 +145,11 @@
 
     protected override async Task OnInitializedAsync()
     {
+        var principal = (await Authentication.GetAuthenticationStateAsync()).User;
+        var current = await UsersService.GetUserAsync(principal);
+        _currentUserId = current?.Id;
+        _hasLocalPassword = current is not null && await UsersService.HasPasswordAsync(current);
+        _providers = (await ExternalLogins.ListReadyForLoginAsync()).Select(p => (p.ProviderKey, p.DisplayName)).ToArray();
         await Times.LoadAsync();
         if (!await RolesService.RoleExistsAsync(BocchiRoleNames.Admin))
         {

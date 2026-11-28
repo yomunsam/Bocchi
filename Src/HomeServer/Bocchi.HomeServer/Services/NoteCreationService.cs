@@ -27,11 +27,14 @@ public sealed partial class NoteCreationService
     private readonly ContentScanner _scanner;
     private readonly TimeProvider _time;
 
-    public NoteCreationService(BocchiDataLayout layout, ContentScanner scanner, TimeProvider time)
+    private readonly SiteProfileSettingsService _profile;
+
+    public NoteCreationService(BocchiDataLayout layout, ContentScanner scanner, TimeProvider time, SiteProfileSettingsService profile)
     {
         _layout = layout;
         _scanner = scanner;
         _time = time;
+        _profile = profile;
     }
 
     /// <summary>把一条短文落到 workspace 并返回 workspace 内相对路径。</summary>
@@ -48,7 +51,10 @@ public sealed partial class NoteCreationService
             throw new InvalidOperationException($"短文正文超出 {MaxBodyLength} 字符上限。");
         }
 
-        var now = _time.GetLocalNow();
+        await _profile.ReloadFromWorkspaceIfValidAsync(cancellationToken).ConfigureAwait(false);
+        var profile = await _profile.GetAsync(cancellationToken).ConfigureAwait(false);
+        var zone = TimeZoneInfo.TryFindSystemTimeZoneById(profile.TimeZone, out var configured) ? configured : _time.LocalTimeZone;
+        var now = TimeZoneInfo.ConvertTime(_time.GetUtcNow(), zone);
         var year = now.Year.ToString("D4", CultureInfo.InvariantCulture);
         var monthDay = now.ToString("MMdd", CultureInfo.InvariantCulture);
         var time = now.ToString("HHmm", CultureInfo.InvariantCulture);

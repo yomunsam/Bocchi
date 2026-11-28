@@ -96,6 +96,58 @@ public sealed class ContentEditorMetadataTests
         }
     }
 
+    [Fact]
+    public void WorkFields_SaveChangesAndKeepExtensions()
+    {
+        var editor = LoadEditor("""
+            title: Old
+            category: 软件
+            role: Designer
+            period: 2025
+            stack: [Go]
+            cover: assets/old.png
+            featured: true
+            links: [{label: Old, url: /old/}]
+            client: Acme
+            """, "works/2026/hello/index.md", [new("software", "软件", "software", [])]);
+        SetField(editor, "_role", "Lead");
+        SetField(editor, "_period", "2026");
+        SetField(editor, "_stack", "Rust, SQL");
+        SetField(editor, "_coverPath", "assets/new.jpg");
+        SetField(editor, "_linksText", "Demo | https://demo.example/");
+        SetField(editor, "_featured", false);
+        BuildYaml(editor).Should().Contain("category: software").And.Contain("role: Lead")
+            .And.Contain("period: 2026").And.Contain("- Rust").And.Contain("- SQL")
+            .And.Contain("cover: assets/new.jpg").And.Contain("featured: false").And.Contain("label: Demo")
+            .And.Contain("url: https://demo.example/").And.Contain("client: Acme");
+    }
+
+    [Theory]
+    [InlineData("assets/new.jpg")]
+    [InlineData("")]
+    public void PostCover_CanReplaceOrRemove(string cover)
+    {
+        var editor = LoadEditor("title: Hello\ncover: assets/old.jpg\ncustom: keep");
+        SetField(editor, "_coverPath", cover);
+        var yaml = BuildYaml(editor);
+        yaml.Should().Contain("custom: keep").And.NotContain("assets/old.jpg");
+        if (cover.Length == 0) yaml.Should().NotContain("cover:");
+        else yaml.Should().Contain("cover: assets/new.jpg");
+    }
+
+    [Fact]
+    public void NoteFields_EditTagsAndStatusKeepOriginalId()
+    {
+        var editor = LoadEditor("id: text1234\npublishedAt: 2026-06-20T10:00:00Z\nstatus: published\nclient: Acme",
+            "notes/2026/0620/1000-text1234/index.md");
+        SetField(editor, "_slug", "attempted-rename");
+        SetField(editor, "_tagsText", "world");
+        SetField(editor, "_status", "Archived");
+        SetField(editor, "_statusTouched", true);
+        BuildYaml(editor).Should().Contain("id: text1234").And.Contain("- world").And.Contain("status: archived")
+            .And.Contain("client: Acme").And.NotContain("slug:").And.NotContain("title:");
+    }
+
     private static ContentEditor LoadEditor(string yaml, string path = PostPath, CategoryTreeNode[]? categories = null)
     {
         var editor = new ContentEditor { Path = path };
@@ -103,7 +155,7 @@ public sealed class ContentEditorMetadataTests
         {
             var options = typeof(ContentEditor).GetMethod("FlattenCategoryOptions", BindingFlags.Static | BindingFlags.NonPublic)!
                 .Invoke(null, [categories]);
-            SetField(editor, "_postCategories", options);
+            SetField(editor, path.StartsWith("works/", StringComparison.Ordinal) ? "_workCategories" : "_postCategories", options);
         }
 
         SetField(editor, "_yaml", yaml);

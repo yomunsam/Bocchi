@@ -1,0 +1,6 @@
+.friend-actions, .friend-details { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.friend-details { overflow-wrap: anywhere; }
+.friend-details img, .friend-initial { border-radius: 50%; inline-size: 2.25rem; block-size: 2.25rem; object-fit: cover; }
+.friend-initial { display: grid; place-items: center; background: var(--bocchi-surface-muted, Canvas); }
+.friend-form, .friend-form label { display: grid; gap: .35rem; min-inline-size: 0; }
+.friend-form { gap: .8rem; }

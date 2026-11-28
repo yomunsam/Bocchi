@@ -28,6 +28,13 @@ public sealed class DataBackupService
     /// </summary>
     private static readonly string[] KeptOnRestore = ["backups", "logs", Hosting.DataRootLock.FileName];
 
+    /// <summary>普通归档不沿符号链接或其他重解析点递归。</summary>
+    private static readonly EnumerationOptions ArchiveEnumeration = new()
+    {
+        AttributesToSkip = FileAttributes.ReparsePoint,
+        IgnoreInaccessible = false,
+    };
+
     private readonly BocchiDataLayout _layout;
     private readonly TimeProvider _time;
 
@@ -50,30 +57,75 @@ public sealed class DataBackupService
             : Path.GetFullPath(outputPath);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
-        var snapshot = Path.Combine(Path.GetTempPath(), $"bocchi-db-{Guid.NewGuid():N}.sqlite");
+        var hasDatabase = File.Exists(_layout.SqliteDatabasePath) &&
+            !IsLink(new DirectoryInfo(_layout.StateDirectory)) &&
+            !IsLink(new FileInfo(_layout.SqliteDatabasePath));
+        var snapshotDirectory = hasDatabase ? Directory.CreateTempSubdirectory("bocchi-backup-db-") : null;
         try
         {
-            var hasDatabase = File.Exists(_layout.SqliteDatabasePath);
-            if (hasDatabase)
+            string? snapshot = null;
+            if (snapshotDirectory is not null)
             {
+                snapshot = Path.Combine(snapshotDirectory.FullName, "snapshot.sqlite");
                 SnapshotDatabase(_layout.SqliteDatabasePath, snapshot);
             }
 
             using var zip = ZipFile.Open(target, ZipArchiveMode.Create);
             WriteManifest(zip);
-            if (hasDatabase)
+            if (snapshot is not null)
             {
                 zip.CreateEntryFromFile(snapshot, ToEntryName(_layout.SqliteDatabasePath), CompressionLevel.Optimal);
             }
 
-            foreach (var file in EnumerateBackupFiles())
+            foreach (var file in EnumerateBackupFiles(target))
             {
                 zip.CreateEntryFromFile(file, ToEntryName(file), CompressionLevel.Optimal);
             }
         }
         finally
         {
-            File.Delete(snapshot);
+            snapshotDirectory?.Delete(recursive: true);
+        }
+
+        return target;
+    }
+
+    /// <summary>仅归档 workspace 内的内容文件，各层的 .git 文件、目录和符号链接均排除。</summary>
+    public string CreateWorkspaceExport(string? outputPath = null)
+    {
+        var target = string.IsNullOrWhiteSpace(outputPath)
+            ? Path.Combine(_layout.BackupsDirectory, $"bocchi-workspace-{Stamp()}.zip")
+            : Path.GetFullPath(outputPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+        var workspace = new DirectoryInfo(_layout.WorkspaceRoot);
+        var destination = File.Open(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (destination)
+            using (var zip = new ZipArchive(destination, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                if (workspace.Exists && !IsLink(workspace))
+                {
+                    var files = EnumerateArchiveFiles(workspace, entry =>
+                        entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase) || entry.FullName == target);
+                    foreach (var file in files)
+                    {
+                        var name = Path.GetRelativePath(workspace.FullName, file).Replace(Path.DirectorySeparatorChar, '/');
+                        if (name.Contains('\\'))
+                        {
+                            throw new InvalidDataException("工作区文件名包含 ZIP 不支持的路径分隔符。");
+                        }
+
+                        zip.CreateEntryFromFile(file, name, CompressionLevel.Optimal);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            File.Delete(target);
+            throw;
         }
 
         return target;
@@ -165,9 +217,10 @@ public sealed class DataBackupService
     public string Stamp()
         => _time.GetUtcNow().ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
 
-    private IEnumerable<string> EnumerateBackupFiles()
+    private IEnumerable<string> EnumerateBackupFiles(string destination)
     {
-        if (!Directory.Exists(_layout.DataRoot))
+        var root = new DirectoryInfo(_layout.DataRoot);
+        if (!root.Exists)
         {
             yield break;
         }
@@ -175,20 +228,44 @@ public sealed class DataBackupService
         var databaseFiles = new[] { "", "-wal", "-shm", "-journal" }
             .Select(suffix => _layout.SqliteDatabasePath + suffix)
             .ToHashSet(StringComparer.Ordinal);
-        foreach (var file in Directory.EnumerateFiles(_layout.DataRoot, "*", SearchOption.AllDirectories))
+        var rootPath = Path.TrimEndingDirectorySeparator(root.FullName);
+        foreach (var file in EnumerateArchiveFiles(root, entry =>
+            entry.FullName == destination ||
+            entry.FullName == _layout.ThemeBackupsDirectory ||
+            (Path.GetDirectoryName(entry.FullName) == rootPath && ExcludedTopLevel.Contains(entry.Name, StringComparer.Ordinal))))
         {
-            var relative = Path.GetRelativePath(_layout.DataRoot, file);
-            var top = relative.Split(Path.DirectorySeparatorChar)[0];
-            if (ExcludedTopLevel.Contains(top, StringComparer.Ordinal)
-                || databaseFiles.Contains(file)
-                || Path.GetFullPath(file).StartsWith(_layout.ThemeBackupsDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            if (!databaseFiles.Contains(file))
+            {
+                yield return file;
+            }
+        }
+    }
+
+    private static IEnumerable<string> EnumerateArchiveFiles(DirectoryInfo directory, Func<FileSystemInfo, bool> exclude)
+    {
+        foreach (var entry in directory.EnumerateFileSystemInfos("*", ArchiveEnumeration))
+        {
+            if (exclude(entry) || IsLink(entry))
             {
                 continue;
             }
 
-            yield return file;
+            if (entry is DirectoryInfo child)
+            {
+                foreach (var file in EnumerateArchiveFiles(child, exclude))
+                {
+                    yield return file;
+                }
+            }
+            else
+            {
+                yield return entry.FullName;
+            }
         }
     }
+
+    private static bool IsLink(FileSystemInfo entry)
+        => (entry.Attributes & FileAttributes.ReparsePoint) != 0;
 
     private bool HasRestorableData()
         => Directory.Exists(_layout.DataRoot)

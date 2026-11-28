@@ -1,0 +1,13 @@
+@inject DashboardLocalizationService I18n
+
+<section class="bocchi-panel bocchi-settings-section" aria-labelledby="maintenance-heading">
+    <h2 id="maintenance-heading">@I18n["settings.system.maintenance.title"]</h2>
+    <div class="bocchi-inline-actions">
+        <form method="post" action="/Admin/Maintenance/Backup">
+            <button type="submit" class="secondary"><Blazicon Svg="Lucide.Archive" /> @I18n["settings.system.maintenance.backup"]</button>
+        </form>
+        <form method="post" action="/Admin/Maintenance/ExportWorkspace">
+            <button type="submit" class="secondary"><Blazicon Svg="Lucide.Download" /> @I18n["settings.system.maintenance.export"]</button>
+        </form>
+    </div>
+</section>
