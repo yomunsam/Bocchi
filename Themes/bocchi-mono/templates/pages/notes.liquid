@@ -18,7 +18,15 @@
     <article class="tw-item">
       <bocchi-time datetime="{{ item.isoDate }}" author-time-zone="{{ site.authorTimeZone }}"><time class="ts">{{ item.displayDateTime }}</time></bocchi-time>
       <div class="body">{{ item.html | html }}</div>
-      {% if item.hasMedia %}<div class="media-grid note__media">{% for media in item.media %}<img src="{{ media.path }}" alt="{{ media.alt }}">{% endfor %}</div>{% endif %}
+      {% if item.hasMedia %}
+      <div class="media-grid note__media">
+        {% for media in item.media %}
+          {% if media.hasWebpVariants %}<picture><source type="image/webp" srcset="{{ media.webpSrcset }}" sizes="(max-width: 760px) 100vw, 720px">{% endif %}
+          <img src="{{ media.path }}" alt="{{ media.alt }}"{% if media.hasDimensions %} width="{{ media.width }}" height="{{ media.height }}"{% endif %} loading="lazy" decoding="async">
+          {% if media.hasWebpVariants %}</picture>{% endif %}
+        {% endfor %}
+      </div>
+      {% endif %}
       {% if item.hasTags %}<div class="meta">{% for tag in item.tags %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}
     </article>
     {% endfor %}

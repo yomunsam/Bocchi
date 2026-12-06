@@ -1,16 +1,11 @@
 using System.Text;
-using System.Text.RegularExpressions;
+using Bocchi.MediaMarkup;
 
 namespace Bocchi.Theme.FluidStatic;
 
 /// <summary>默认静态 Theme renderer 的资产复制、页面写入与站点根相对 URL 改写。</summary>
 public sealed partial class FluidStaticRenderer
 {
-    /// <summary>需要随静态站点部署位置搬移的 HTML URL 属性。</summary>
-    private static readonly Regex InternalUrlAttributeRegex = new(
-        @"(?<prefix>\b(?:href|src|poster)\s*=\s*)(?<quote>[""'])(?<url>/(?!/)[^""']*)(?<suffix>\k<quote>)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-
     /// <summary>把 Theme URL 转为输出目录内的 index.html 路径。</summary>
     private static string ToOutputPath(string url)
         => string.IsNullOrWhiteSpace(url) || url == "/" ? "index.html" : url.Trim('/').Trim() + "/index.html";
@@ -34,15 +29,7 @@ public sealed partial class FluidStaticRenderer
         ArgumentException.ThrowIfNullOrWhiteSpace(outputRelativePath);
 
         var pageDirectory = GetPageDirectory(outputRelativePath);
-        return InternalUrlAttributeRegex.Replace(html, match =>
-        {
-            var url = match.Groups["url"].Value;
-            return string.Concat(
-                match.Groups["prefix"].Value,
-                match.Groups["quote"].Value,
-                ToPageRelativeUrl(pageDirectory, url),
-                match.Groups["suffix"].Value);
-        });
+        return HtmlMediaMarkup.RewriteUrls(html, url => ToPageRelativeUrl(pageDirectory, url));
     }
 
     /// <summary>根据输出 HTML 路径推导浏览器解析相对 URL 时所在的页面目录。</summary>

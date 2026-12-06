@@ -16,7 +16,13 @@
   {% endif %}
   <div class="prose about-body">
     {% if item.hasCover %}
-    <figure class="about-portrait"><img src="{{ item.cover.path }}" alt="{{ item.cover.alt }}"></figure>
+    <figure class="about-portrait">
+      {% if item.cover.hasWebpVariants %}
+        <picture><source type="image/webp" srcset="{{ item.cover.webpSrcset }}" sizes="(max-width: 760px) 120px, 160px">
+      {% endif %}
+      <img src="{{ item.cover.path }}" alt="{{ item.cover.alt }}"{% if item.cover.hasDimensions %} width="{{ item.cover.width }}" height="{{ item.cover.height }}"{% endif %} decoding="async">
+      {% if item.cover.hasWebpVariants %}</picture>{% endif %}
+    </figure>
     {% endif %}
     <section class="prose-body">{{ item.html | html }}</section>
   </div>

@@ -16,6 +16,7 @@ public sealed class CopyMediaStage : IBuildStage
         }
 
         long copied = 0;
+        var writtenVariants = new HashSet<string>(StringComparer.Ordinal);
         foreach (var asset in session.Graph.MediaAssets)
         {
             var artifact = new BuildArtifact
@@ -30,6 +31,26 @@ public sealed class CopyMediaStage : IBuildStage
             };
             await ArtifactSinkHelper.WriteAsync(session, artifact).ConfigureAwait(false);
             copied++;
+
+            foreach (var variant in asset.Variants)
+            {
+                if (!writtenVariants.Add(variant.Path))
+                {
+                    continue;
+                }
+
+                await ArtifactSinkHelper.WriteAsync(session, new BuildArtifact
+                {
+                    Path = variant.Path,
+                    Kind = ArtifactKind.Media,
+                    ContentType = variant.ContentType,
+                    SizeBytes = variant.SizeBytes,
+                    Sha256 = variant.Sha256,
+                    ProducedBy = Name,
+                    SourceAbsolutePath = variant.CacheAbsolutePath,
+                }).ConfigureAwait(false);
+                copied++;
+            }
         }
 
         session.Log(Name, BuildLogLevel.Info, $"已复制媒体资源 {copied} 个。");

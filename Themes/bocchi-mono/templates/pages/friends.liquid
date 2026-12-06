@@ -9,7 +9,17 @@
   <div class="article-list">
     {% for item in items %}
     <a href="{{ item.url }}" class="row friend-row">
-      <span class="date">{% if item.hasAvatar %}<img class="friend-avatar" src="{{ item.avatar.path }}" alt="{{ item.avatar.alt }}">{% else %}<span data-bocchi-i18n="theme.bocchi-mono.linkLabel">{{ 'theme.bocchi-mono.linkLabel' | t }}</span>{% endif %}</span>
+      <span class="date">
+        {% if item.hasAvatar %}
+          {% if item.avatar.hasWebpVariants %}
+            <picture><source type="image/webp" srcset="{{ item.avatar.webpSrcset }}" sizes="42px">
+          {% endif %}
+          <img class="friend-avatar" src="{{ item.avatar.path }}" alt="{{ item.avatar.alt }}"{% if item.avatar.hasDimensions %} width="{{ item.avatar.width }}" height="{{ item.avatar.height }}"{% endif %} loading="lazy" decoding="async">
+          {% if item.avatar.hasWebpVariants %}</picture>{% endif %}
+        {% else %}
+          <span data-bocchi-i18n="theme.bocchi-mono.linkLabel">{{ 'theme.bocchi-mono.linkLabel' | t }}</span>
+        {% endif %}
+      </span>
       <span class="title">{{ item.title }}</span>
       <span class="cat">{{ item.summary }}</span>
       <span class="arrow">→</span>

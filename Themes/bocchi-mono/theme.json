@@ -1,7 +1,7 @@
 {
   "id": "bocchi-mono",
   "name": "Bocchi Mono",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "contractVersion": "1.0",
   "inputDir": "../../cache/theme-input",
   "outputDir": "build",

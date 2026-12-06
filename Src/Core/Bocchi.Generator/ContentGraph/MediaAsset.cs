@@ -1,5 +1,3 @@
-using Bocchi.ContentModel;
-
 namespace Bocchi.Generator.ContentGraph;
 
 /// <summary>
@@ -25,4 +23,53 @@ public sealed record MediaAsset
 
     /// <summary>文件字节大小。</summary>
     public required long SizeBytes { get; init; }
+
+    /// <summary>原图按 EXIF 方向归一化后的宽度，单位为像素。</summary>
+    public int? Width { get; init; }
+
+    /// <summary>原图按 EXIF 方向归一化后的高度，单位为像素。</summary>
+    public int? Height { get; init; }
+
+    /// <summary>已生成的响应式变体，按宽度升序排列。</summary>
+    public IReadOnlyList<MediaVariant> Variants { get; init; } = [];
+
+    /// <summary>按引用路径查找资产，重复路径与输出端一样采用最后一项。</summary>
+    internal static Dictionary<string, MediaAsset> IndexBySitePath(IReadOnlyList<MediaAsset> assets)
+    {
+        var index = new Dictionary<string, MediaAsset>(assets.Count, StringComparer.Ordinal);
+        foreach (var asset in assets)
+        {
+            index[asset.SiteRelativePath] = asset;
+        }
+
+        return index;
+    }
+}
+
+/// <summary>可发布的响应式媒体变体。</summary>
+public sealed record MediaVariant
+{
+    /// <summary>站点根相对的输出路径。</summary>
+    public required string Path { get; init; }
+
+    /// <summary>派生缓存中的绝对路径，仅供生成器读取文件。</summary>
+    internal string CacheAbsolutePath { get; init; } = string.Empty;
+
+    /// <summary>媒体格式标识，如 <c>webp</c>。</summary>
+    public required string Format { get; init; }
+
+    /// <summary>变体宽度，单位为像素。</summary>
+    public required int Width { get; init; }
+
+    /// <summary>变体高度，单位为像素。</summary>
+    public required int Height { get; init; }
+
+    /// <summary>变体内容的 SHA-256 指纹。</summary>
+    public required string Sha256 { get; init; }
+
+    /// <summary>文件字节大小。</summary>
+    public required long SizeBytes { get; init; }
+
+    /// <summary>输出 MIME 类型。</summary>
+    public required string ContentType { get; init; }
 }

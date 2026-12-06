@@ -15,6 +15,7 @@ public sealed partial class GeneratorPipeline
 {
     private readonly LoadContentStage _load;
     private readonly BuildContentGraphStage _graph;
+    private readonly ProcessMediaStage _processMedia;
     private readonly ComputeFingerprintStage _fingerprint;
     private readonly ShortCircuitIfUpToDateStage _shortCircuit;
     private readonly LoadThemeStage _loadTheme;
@@ -33,6 +34,7 @@ public sealed partial class GeneratorPipeline
     public GeneratorPipeline(
         LoadContentStage load,
         BuildContentGraphStage graph,
+        ProcessMediaStage processMedia,
         ComputeFingerprintStage fingerprint,
         ShortCircuitIfUpToDateStage shortCircuit,
         LoadThemeStage loadTheme,
@@ -50,6 +52,7 @@ public sealed partial class GeneratorPipeline
     {
         ArgumentNullException.ThrowIfNull(load);
         ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(processMedia);
         ArgumentNullException.ThrowIfNull(fingerprint);
         ArgumentNullException.ThrowIfNull(shortCircuit);
         ArgumentNullException.ThrowIfNull(loadTheme);
@@ -66,6 +69,7 @@ public sealed partial class GeneratorPipeline
         ArgumentNullException.ThrowIfNull(logger);
         _load = load;
         _graph = graph;
+        _processMedia = processMedia;
         _fingerprint = fingerprint;
         _shortCircuit = shortCircuit;
         _loadTheme = loadTheme;
@@ -126,6 +130,7 @@ public sealed partial class GeneratorPipeline
         [
             _load,
             _graph,
+            _processMedia,
             _loadTheme,
             _writeInput,
             _fingerprint,

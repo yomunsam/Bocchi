@@ -213,6 +213,71 @@ public sealed class FluidStaticRendererTests
         System.Net.WebUtility.HtmlDecode(html).Should().Contain("""data-bocchi-i18n="theme.bocchi-mono.searchNoResults">該当が見つかりません。</p>""");
     }
 
+    /// <summary>作品封面与头像按显示宽度选择 WebP，缺少派生时仍能使用原始图片。</summary>
+    [Fact]
+    public async Task RenderAsync_RendersResponsiveCoversAndAvatarsAtNestedPaths()
+    {
+        var image = new
+        {
+            path = "/media/photo.png", alt = "A & B", width = 800, height = 600,
+            variants = new[]
+            {
+                new { path = "/media/_derived/full.webp", format = "webp", width = 800, height = 600 },
+                new { path = "/media/_derived/small.webp", format = "webp", width = 480, height = 360 },
+            },
+        };
+        await RenderIndexAsync(CreateThemeContext(), configureInput: async input =>
+        {
+            await WriteEnvelopeAsync(input, "notes.json", new[]
+            {
+                new { title = "Photo note", media = new[] { image }, status = "published", siteRelativeUrl = "/notes/a/" },
+            });
+            await WriteEnvelopeAsync(input, "pages.json", new[]
+            {
+                new { title = "About", template = "about", cover = image, status = "published", siteRelativeUrl = "/about/" },
+            });
+            await WriteEnvelopeAsync(input, "posts.json", new[]
+            {
+                new { title = "Article", cover = image, status = "published", siteRelativeUrl = "/posts/article/" },
+            });
+            await WriteEnvelopeAsync(input, "works.json", new[]
+            {
+                new { title = "Photo", cover = image, status = "published", siteRelativeUrl = "/works/photo/" },
+                new { title = "Second photo", cover = image, status = "published", siteRelativeUrl = "/works/second/" },
+            });
+            await WriteEnvelopeAsync(input, "friends.json", new object[]
+            {
+                new { name = "Avatar", avatar = image, status = "published", url = "https://example.com/" },
+                new { name = "Original", avatar = new { path = "/media/icon.svg" }, status = "published", url = "https://other.example/" },
+            });
+        }, inspectOutput: output =>
+        {
+            foreach (var (page, prefix, sizes) in new[]
+                     {
+                         ("works", "../", "42vw"), ("works/photo", "../../", "960px"),
+                         ("posts/article", "../../", "960px"), ("friends", "../", "42px"), ("about", "../", "160px"),
+                         ("notes", "../", "720px"),
+                     })
+            {
+                var html = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine(output, page, "index.html")), @">\s+<", "><");
+                html.Should().Contain($"<picture><source type=\"image/webp\" srcset=\"{prefix}media/_derived/small.webp 480w, {prefix}media/_derived/full.webp 800w\"");
+                html.Should().Contain(sizes + "\"><img ").And.Contain("width=\"800\" height=\"600\"").And.Contain("alt=\"A &amp; B\"");
+                html.Should().Contain("decoding=\"async\"></picture>");
+            }
+            foreach (var (file, prefix) in new[] { ("index.html", ""), ("works/index.html", "../") })
+            {
+                var cards = File.ReadAllText(Path.Combine(output, file));
+                var cardStart = cards.IndexOf("class=\"proj-card__cover\"", StringComparison.Ordinal);
+                cardStart.Should().BeGreaterThan(0);
+                cards[cardStart..].Should().Contain($"srcset=\"{prefix}media/_derived/small.webp 480w, {prefix}media/_derived/full.webp 800w\"")
+                    .And.Contain("sizes=\"(max-width: 760px) 100vw, 50vw\"")
+                    .And.Contain("loading=\"lazy\" decoding=\"async\"");
+            }
+            var friends = File.ReadAllText(Path.Combine(output, "friends/index.html"));
+            friends.Should().Contain("""<img class="friend-avatar" src="../media/icon.svg" alt="" loading="lazy" decoding="async">""");
+        });
+    }
+
     /// <summary>验证 Theme 模板可以通过公共 t filter 解析自己的私有 i18n key。</summary>
     [Fact]
     public async Task RenderAsync_ResolvesThemeTextThroughTFilter()

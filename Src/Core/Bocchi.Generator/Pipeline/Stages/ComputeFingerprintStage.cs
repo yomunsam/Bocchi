@@ -4,6 +4,7 @@ using System.Text;
 
 using Bocchi.Generator.ContentGraph;
 using Bocchi.Generator.Exceptions;
+using Bocchi.Generator.Media;
 using Bocchi.Generator.Theme;
 using Bocchi.Generator.Utilities;
 using Bocchi.Workspace;
@@ -35,8 +36,9 @@ public sealed class ComputeFingerprintStage : IBuildStage
             throw new BuildPipelineException($"{Name} 需要内容图。");
         }
 
-        var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendLine(sha, "bocchi-fingerprint:v2");
+        AppendLine(sha, $"mediaDerivativePipeline={MediaDerivativeCache.PipelineVersion}");
         AppendLine(sha, $"mode={session.Options.Mode}");
         AppendLine(sha, $"env={session.Options.Environment}");
         AppendLine(sha, $"includeDrafts={session.Options.IncludeDrafts}");
@@ -55,6 +57,10 @@ public sealed class ComputeFingerprintStage : IBuildStage
         foreach (var asset in session.Graph.MediaAssets.OrderBy(a => a.SiteRelativePath, StringComparer.Ordinal))
         {
             AppendLine(sha, $"media:{asset.SiteRelativePath}|sha={asset.Sha256}|size={asset.SizeBytes}");
+            foreach (var variant in asset.Variants.OrderBy(v => v.Path, StringComparer.Ordinal))
+            {
+                AppendLine(sha, $"mediaVariant:{variant.Path}|sha={variant.Sha256}|size={variant.SizeBytes}");
+            }
         }
 
         session.Fingerprint = new BuildFingerprint(Sha256Hex.ToLowerHex(sha.GetCurrentHash()));

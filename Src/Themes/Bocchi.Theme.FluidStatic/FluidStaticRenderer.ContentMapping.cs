@@ -468,24 +468,7 @@ public sealed partial class FluidStaticRenderer
 
     /// <summary>读取单个媒体引用对象。</summary>
     private static Dictionary<string, object?>? MapMediaReference(JsonElement item, string propertyName)
-    {
-        if (!item.TryGetProperty(propertyName, out var media) || media.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        var path = GetString(media, "path");
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return null;
-        }
-
-        return new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["path"] = path,
-            ["alt"] = GetString(media, "alt"),
-        };
-    }
+        => item.TryGetProperty(propertyName, out var media) ? MapMediaReferenceValue(media) : null;
 
     /// <summary>读取内容正文引用的媒体数组。</summary>
     private static Dictionary<string, object?>[] MapMediaArray(JsonElement item)
@@ -516,12 +499,34 @@ public sealed partial class FluidStaticRenderer
             return null;
         }
 
+        var width = ReadPositiveDimension(media, "width");
+        var height = ReadPositiveDimension(media, "height");
+        var variants = media.TryGetProperty("variants", out var array) && array.ValueKind == JsonValueKind.Array
+            ? array.EnumerateArray().Where(variant => variant.ValueKind == JsonValueKind.Object).ToArray()
+            : [];
+        var candidates = variants
+            .Where(v => string.Equals(GetString(v, "format"), "webp", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(GetString(v, "path")) && ReadPositiveDimension(v, "width").HasValue)
+            .OrderBy(v => ReadPositiveDimension(v, "width"))
+            .Select(v => FormattableString.Invariant($"{GetString(v, "path")} {ReadPositiveDimension(v, "width")}w"));
+        var srcset = string.Join(", ", candidates);
         return new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["path"] = path,
             ["alt"] = GetString(media, "alt"),
+            ["width"] = width,
+            ["height"] = height,
+            ["hasDimensions"] = width.HasValue && height.HasValue,
+            ["variants"] = variants.Select(ToTemplateValue).ToArray(),
+            ["hasWebpVariants"] = srcset.Length > 0,
+            ["webpSrcset"] = srcset,
         };
     }
+
+    /// <summary>缺失、非整数或非正尺寸不参与 HTML 图片布局。</summary>
+    private static int? ReadPositiveDimension(JsonElement media, string key)
+        => media.TryGetProperty(key, out var dimension) && dimension.ValueKind == JsonValueKind.Number
+            && dimension.TryGetInt32(out var size) && size > 0 ? size : null;
 
     /// <summary>为行式列表生成紧凑 meta 文本。</summary>
     private static string BuildRowMeta(JsonElement item, IReadOnlyList<string> tags)

@@ -630,7 +630,7 @@ public sealed class ContentGraphBuilder
             .ToList();
     }
 
-    private static GraphIndices BuildIndices(
+    internal static GraphIndices BuildIndices(
         IReadOnlyList<GraphPost> posts, IReadOnlyList<GraphWork> works, int latestCount)
     {
         var latest = posts.Take(latestCount > 0 ? latestCount : 20).ToList();

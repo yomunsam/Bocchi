@@ -19,6 +19,11 @@
     <PackageVersion Include="YamlDotNet" Version="18.0.0" />
   </ItemGroup>
 
+  <ItemGroup Label="Media processing">
+    <PackageVersion Include="SkiaSharp" Version="3.119.4" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.4" />
+  </ItemGroup>
+
   <ItemGroup Label="Storage">
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.12" />

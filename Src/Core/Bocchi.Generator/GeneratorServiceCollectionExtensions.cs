@@ -1,4 +1,5 @@
 using Bocchi.Generator.ContentGraph;
+using Bocchi.Generator.Media;
 using Bocchi.Generator.Pipeline;
 using Bocchi.Generator.Pipeline.Stages;
 using Bocchi.Generator.Theme;
@@ -23,6 +24,7 @@ public static class GeneratorServiceCollectionExtensions
         services.Configure<ThemePackageOptions>(configuration.GetSection(ThemePackageOptions.SectionName));
 
         services.AddSingleton<ContentGraphBuilder>();
+        services.AddSingleton<MediaDerivativeProcessor>();
         services.AddSingleton<ThemeInputWriter>();
         services.AddSingleton<IThemeRunner, ThemeRunner>();
         services.TryAddSingleton<ThemeResolver>();
@@ -30,6 +32,7 @@ public static class GeneratorServiceCollectionExtensions
 
         services.AddSingleton<LoadContentStage>();
         services.AddSingleton<BuildContentGraphStage>();
+        services.AddSingleton<ProcessMediaStage>();
         services.AddSingleton<ComputeFingerprintStage>();
         services.AddSingleton<ShortCircuitIfUpToDateStage>();
         services.AddSingleton<LoadThemeStage>();

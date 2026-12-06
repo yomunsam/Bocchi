@@ -10,6 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../Core/Bocchi.Generator/Media/HtmlMediaMarkup.cs" Link="HtmlMediaMarkup.cs" />
     <EmbeddedResource Include="Runtime\fluid-static-v1.js"
                       LogicalName="Bocchi.Theme.FluidStatic.Runtime.fluid-static-v1.js" />
   </ItemGroup>

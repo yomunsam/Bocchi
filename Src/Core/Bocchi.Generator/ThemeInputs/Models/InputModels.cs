@@ -210,7 +210,24 @@ public sealed record PostCategoryInput
 }
 
 /// <summary>媒体引用。<see cref="Path"/> 总是站点根相对（以 <c>/</c> 开头）。</summary>
-public sealed record MediaReferenceInput(string Path, string? Alt = null);
+public sealed record MediaReferenceInput(string Path, string? Alt = null)
+{
+    /// <summary>归一化原图宽度，未知时省略。</summary>
+    public int? Width { get; init; }
+
+    /// <summary>归一化原图高度，未知时省略。</summary>
+    public int? Height { get; init; }
+
+    /// <summary>可选的响应式变体，按宽度升序排列。</summary>
+    public IReadOnlyList<MediaVariantInput>? Variants { get; init; }
+}
+
+/// <summary>主题可用的响应式媒体变体。</summary>
+/// <param name="Path">站点根相对路径。</param>
+/// <param name="Format">编码格式，如 <c>webp</c>。</param>
+/// <param name="Width">像素宽度。</param>
+/// <param name="Height">像素高度。</param>
+public sealed record MediaVariantInput(string Path, string Format, int Width, int Height);
 
 /// <summary>对应 <c>../../cache/theme-input/theme-context.json</c> 的全局渲染上下文。</summary>
 public sealed record ThemeContextInput

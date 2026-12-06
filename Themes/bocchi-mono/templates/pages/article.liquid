@@ -19,7 +19,13 @@
   {% endif %}
 
   {% if item.hasCover %}
-  <figure class="content media-cover"><img src="{{ item.cover.path }}" alt="{{ item.cover.alt }}"></figure>
+  <figure class="content media-cover">
+    {% if item.cover.hasWebpVariants %}
+      <picture><source type="image/webp" srcset="{{ item.cover.webpSrcset }}" sizes="(max-width: 760px) 100vw, 960px">
+    {% endif %}
+    <img src="{{ item.cover.path }}" alt="{{ item.cover.alt }}"{% if item.cover.hasDimensions %} width="{{ item.cover.width }}" height="{{ item.cover.height }}"{% endif %} decoding="async">
+    {% if item.cover.hasWebpVariants %}</picture>{% endif %}
+  </figure>
   {% endif %}
 
   <section class="prose prose-body">{{ item.html | html }}</section>

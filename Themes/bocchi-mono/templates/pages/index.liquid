@@ -41,6 +41,13 @@
   <div class="proj-grid">
     {% for item in works limit: worksLimit %}
     <article class="proj-card"{% if item.hasLanguageVariants %} data-bocchi-content-variants="{{ item.languageVariantsJson }}"{% endif %}>
+      {% if item.hasCover %}
+      <div class="proj-card__cover">
+        {% if item.cover.hasWebpVariants %}<picture><source type="image/webp" srcset="{{ item.cover.webpSrcset }}" sizes="(max-width: 760px) 100vw, 50vw">{% endif %}
+        <img src="{{ item.cover.path }}" alt="{{ item.cover.alt }}"{% if item.cover.hasDimensions %} width="{{ item.cover.width }}" height="{{ item.cover.height }}"{% endif %} loading="lazy" decoding="async">
+        {% if item.cover.hasWebpVariants %}</picture>{% endif %}
+      </div>
+      {% endif %}
       <div class="head"><h3><a href="{{ item.url }}" aria-label="{{ item.title }}" data-bocchi-content-link><span data-bocchi-content-title>{{ item.title }}</span></a></h3><span class="fig-num">{{ forloop.index }}</span></div>
       <p class="desc" data-bocchi-content-summary>{{ item.summary }}</p>
       {% if item.hasStack %}<div class="stack">{% for tag in item.stack %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}

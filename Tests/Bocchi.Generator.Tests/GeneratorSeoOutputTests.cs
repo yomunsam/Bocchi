@@ -38,6 +38,8 @@ public sealed class GeneratorSeoOutputTests
 
             <img data-src="/keep.png" src='//cdn.example/picture.png' alt="href='/keep-me/'">
 
+            <picture><source srcset="/media/one.webp 480w, /media/two.webp 960w, data:image/webp;base64,AA== 1200w"><img src="/media/base.png"></picture>
+
             Relative [link](local.html).
             """, cancellationToken);
         File.Delete(Path.Combine(postDir, "index.zh-TW.md"));
@@ -64,6 +66,8 @@ public sealed class GeneratorSeoOutputTests
             .And.Contain("src='//cdn.example/picture.png'")
             .And.Contain("data-src=\"/keep.png\"")
             .And.Contain("alt=\"href='/keep-me/'\"")
+            .And.Contain("srcset=\"https://bocchi.example/blog/media/one.webp 480w, https://bocchi.example/blog/media/two.webp 960w, data:image/webp;base64,AA== 1200w\"")
+            .And.Contain("src=\"https://bocchi.example/blog/media/base.png\"")
             .And.Contain("href=\"local.html\"");
         var posts = await ReadThemeInputArrayAsync(fixture, "posts.json");
         posts.Single(item => item.GetProperty("language").GetString() == "en-US").GetProperty("html").GetString()

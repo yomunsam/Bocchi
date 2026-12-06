@@ -1,19 +1,19 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Xml;
 
 using Bocchi.Generator.ContentGraph;
 using Bocchi.Generator.Pipeline;
 using Bocchi.Generator.Utilities;
+using Bocchi.MediaMarkup;
 
 namespace Bocchi.Generator.SiteArtifacts;
 
 /// <summary>
 /// 生成 <c>feed.xml</c>（Atom 1.0）。详见 <c>Docs/Milestones/M3/M3.md §3.6</c>。
 /// </summary>
-public static partial class AtomFeedGenerator
+public static class AtomFeedGenerator
 {
     private const string Ns = "http://www.w3.org/2005/Atom";
     private const string StageName = "WriteSiteArtifactsStage";
@@ -159,46 +159,12 @@ public static partial class AtomFeedGenerator
     /// <summary>仅改写标签的 URL 属性，保留正文、注释与原始文本元素。</summary>
     private static string AbsolutizeHtmlLinks(string html, string siteUrl)
     {
-        var basePrefix = WebUtility.HtmlEncode(siteUrl);
-        return HtmlTokenRegex().Replace(html, token =>
+        return HtmlMediaMarkup.RewriteUrls(html, value =>
         {
-            var attributes = token.Groups["attributes"];
-            if (!attributes.Success)
-            {
-                return token.Value;
-            }
-
-            var rewritten = HtmlAttributeRegex().Replace(attributes.Value, attribute =>
-            {
-                var name = attribute.Groups["name"].Value;
-                if (!name.Equals("src", StringComparison.OrdinalIgnoreCase) &&
-                    !name.Equals("href", StringComparison.OrdinalIgnoreCase))
-                {
-                    return attribute.Value;
-                }
-
-                var url = attribute.Groups["url"];
-                if (!url.Success || !url.Value.StartsWith('/') || url.Value.StartsWith("//", StringComparison.Ordinal))
-                {
-                    return attribute.Value;
-                }
-
-                var offset = url.Index - attribute.Index;
-                return attribute.Value[..offset] + basePrefix + attribute.Value[(offset + 1)..];
-            });
-
-            var start = attributes.Index - token.Index;
-            return token.Value[..start] + rewritten + token.Value[(start + attributes.Length)..];
+            var url = WebUtility.HtmlDecode(value);
+            return url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal)
+                ? WebUtility.HtmlEncode(siteUrl + url[1..])
+                : value;
         });
     }
-
-    [GeneratedRegex(
-        """<!--.*?-->|<(?<raw>script|style|textarea|title)\b(?<attributes>(?:[^<>"']|"[^"]*"|'[^']*')*)>.*?</\k<raw>\s*>|<[a-z][a-z0-9:_-]*(?<attributes>(?:[^<>"']|"[^"]*"|'[^']*')*)>""",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex HtmlTokenRegex();
-
-    [GeneratedRegex(
-        """\s+(?<name>[^\s=/"'<>]+)(?:\s*=\s*(?:"(?<url>[^"]*)"|'(?<url>[^']*)'|(?<url>[^\s"'=<>`]+)))?""",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
-    private static partial Regex HtmlAttributeRegex();
 }

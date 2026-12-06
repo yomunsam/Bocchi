@@ -122,11 +122,12 @@ public sealed class ThemeInputWriter
         Add("navigation.json", ContractSchemaIds.Navigation, MapNavigation(graph, manifest, localization));
         Add("post-categories.json", ContractSchemaIds.PostCategories, graph.PostCategories.Select(MapCategory).ToArray());
         Add("work-categories.json", ContractSchemaIds.WorkCategories, graph.WorkCategories.Select(MapCategory).ToArray());
-        Add("posts.json", ContractSchemaIds.Posts, graph.Posts.Select(post => MapPost(post, graph.Site.NormalizedBaseUrl)).ToArray());
-        Add("pages.json", ContractSchemaIds.Pages, graph.Pages.Select(page => MapPage(page, graph.Site.NormalizedBaseUrl)).ToArray());
-        Add("works.json", ContractSchemaIds.Works, graph.Works.Select(work => MapWork(work, graph.Site.NormalizedBaseUrl)).ToArray());
-        Add("notes.json", ContractSchemaIds.Notes, graph.Notes.Select(MapNote).ToArray());
-        Add("friends.json", ContractSchemaIds.Friends, graph.Friends.Select(MapFriend).ToArray());
+        var assetsBySitePath = MediaAsset.IndexBySitePath(graph.MediaAssets);
+        Add("posts.json", ContractSchemaIds.Posts, graph.Posts.Select(post => MapPost(post, graph.Site.NormalizedBaseUrl, assetsBySitePath)).ToArray());
+        Add("pages.json", ContractSchemaIds.Pages, graph.Pages.Select(page => MapPage(page, graph.Site.NormalizedBaseUrl, assetsBySitePath)).ToArray());
+        Add("works.json", ContractSchemaIds.Works, graph.Works.Select(work => MapWork(work, graph.Site.NormalizedBaseUrl, assetsBySitePath)).ToArray());
+        Add("notes.json", ContractSchemaIds.Notes, graph.Notes.Select(note => MapNote(note, assetsBySitePath)).ToArray());
+        Add("friends.json", ContractSchemaIds.Friends, graph.Friends.Select(friend => MapFriend(friend, assetsBySitePath)).ToArray());
         Add("photos.json", ContractSchemaIds.Photos, Array.Empty<object>());
         Add(
             "theme-context.json",
@@ -779,7 +780,7 @@ public sealed class ThemeInputWriter
         FeedItemCount = site.Settings.FeedItemCount,
     };
 
-    private static PostInput MapPost(GraphPost p, Uri baseUrl) => new()
+    private static PostInput MapPost(GraphPost p, Uri baseUrl, Dictionary<string, MediaAsset> assets) => new()
     {
         Id = p.ContentId,
         Slug = p.Slug,
@@ -794,16 +795,16 @@ public sealed class ThemeInputWriter
         CategorySlug = p.CategorySlug,
         Tags = p.Tags,
         Summary = p.Summary,
-        Cover = MapMedia(p.Cover),
+        Cover = p.Cover is { } cover ? MapMedia(cover, assets) : null,
         SiteRelativeUrl = p.SiteRelativeUrl,
         CanonicalUrl = AbsoluteUrl(baseUrl, p.SiteRelativeUrl),
         Markdown = p.BodyMarkdown,
         Html = p.BodyHtml,
         Excerpt = p.Excerpt,
-        Media = p.Media.Select(MapMediaRequired).ToArray(),
+        Media = p.Media.Select(media => MapMedia(media, assets)).ToArray(),
     };
 
-    private static PageInput MapPage(GraphPage p, Uri baseUrl) => new()
+    private static PageInput MapPage(GraphPage p, Uri baseUrl, Dictionary<string, MediaAsset> assets) => new()
     {
         Id = p.ContentId,
         Slug = p.Slug,
@@ -815,7 +816,7 @@ public sealed class ThemeInputWriter
         ShowInNavigation = p.ShowInNavigation,
         Summary = p.Summary,
         Template = p.Template,
-        Cover = MapMedia(p.Cover),
+        Cover = p.Cover is { } cover ? MapMedia(cover, assets) : null,
         Tags = p.Tags,
         Links = p.Links,
         SiteRelativeUrl = p.SiteRelativeUrl,
@@ -823,10 +824,10 @@ public sealed class ThemeInputWriter
         Markdown = p.BodyMarkdown,
         Html = p.BodyHtml,
         Excerpt = p.Excerpt,
-        Media = p.Media.Select(MapMediaRequired).ToArray(),
+        Media = p.Media.Select(media => MapMedia(media, assets)).ToArray(),
     };
 
-    private static WorkInput MapWork(GraphWork w, Uri baseUrl) => new()
+    private static WorkInput MapWork(GraphWork w, Uri baseUrl, Dictionary<string, MediaAsset> assets) => new()
     {
         Id = w.ContentId,
         Slug = w.Slug,
@@ -839,7 +840,7 @@ public sealed class ThemeInputWriter
         Period = w.Period,
         Category = w.Category,
         CategorySlug = w.CategorySlug,
-        Cover = MapMedia(w.Cover),
+        Cover = w.Cover is { } cover ? MapMedia(cover, assets) : null,
         Links = w.Links,
         Stack = w.Stack,
         Summary = w.Summary,
@@ -849,7 +850,7 @@ public sealed class ThemeInputWriter
         Markdown = w.BodyMarkdown,
         Html = w.BodyHtml,
         Excerpt = w.Excerpt,
-        Media = w.Media.Select(MapMediaRequired).ToArray(),
+        Media = w.Media.Select(media => MapMedia(media, assets)).ToArray(),
     };
 
     private static ContentLocalizationInput MapContentLocalization(GraphContentLocalization localization, Uri baseUrl) => new()
@@ -875,7 +876,7 @@ public sealed class ThemeInputWriter
     private static string AbsoluteUrl(Uri baseUrl, string siteRelativeUrl)
         => SiteUrlResolver.Absolute(baseUrl, siteRelativeUrl).AbsoluteUri;
 
-    private static NoteInput MapNote(GraphNote n) => new()
+    private static NoteInput MapNote(GraphNote n, Dictionary<string, MediaAsset> assets) => new()
     {
         Id = n.Id,
         Year = n.Year,
@@ -886,14 +887,14 @@ public sealed class ThemeInputWriter
         Markdown = n.BodyMarkdown,
         Html = n.BodyHtml,
         Excerpt = n.Excerpt,
-        Media = n.Media.Select(MapMediaRequired).ToArray(),
+        Media = n.Media.Select(media => MapMedia(media, assets)).ToArray(),
     };
 
-    private static FriendInput MapFriend(GraphFriend f) => new()
+    private static FriendInput MapFriend(GraphFriend f, Dictionary<string, MediaAsset> assets) => new()
     {
         Name = f.Name,
         Url = f.Url,
-        Avatar = MapMedia(f.Avatar),
+        Avatar = f.Avatar is { } avatar ? MapMedia(avatar, assets) : null,
         Description = f.Description,
         Tags = f.Tags,
         Status = StatusToString(f.Status),
@@ -910,11 +911,21 @@ public sealed class ThemeInputWriter
         Children = category.Children.Select(MapCategory).ToArray(),
     };
 
-    private static MediaReferenceInput? MapMedia(MediaReference? media)
-        => media is null ? null : new MediaReferenceInput(media.Path, media.Alt);
+    private static MediaReferenceInput MapMedia(MediaReference media, Dictionary<string, MediaAsset> assets)
+    {
+        if (!assets.TryGetValue(media.Path, out var asset))
+        {
+            return new MediaReferenceInput(media.Path, media.Alt);
+        }
 
-    private static MediaReferenceInput MapMediaRequired(MediaReference media)
-        => new(media.Path, media.Alt);
+        return new MediaReferenceInput(media.Path, media.Alt)
+        {
+            Width = asset.Width,
+            Height = asset.Height,
+            Variants = asset.Variants.Count == 0 ? null : asset.Variants.Select(variant =>
+                new MediaVariantInput(variant.Path, variant.Format, variant.Width, variant.Height)).ToArray(),
+        };
+    }
 
     private static string StatusToString(ContentStatus status) => status switch
     {

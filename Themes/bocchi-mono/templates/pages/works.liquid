@@ -21,7 +21,15 @@
       {% if featuredWork.hasLinks %}<div class="links">{% for link in featuredWork.links %}<a href="{{ link.url }}" class="arrow-link">{{ link.label }} <span class="arrow">→</span></a>{% endfor %}</div>{% endif %}
     </div>
     <a class="featured-work__figure" data-bocchi-content-link href="{{ featuredWork.url }}">
-      {% if featuredWork.hasCover %}<img src="{{ featuredWork.cover.path }}" alt="{{ featuredWork.cover.alt }}">{% else %}<span data-bocchi-content-title>{{ featuredWork.title }}</span>{% endif %}
+      {% if featuredWork.hasCover %}
+        {% if featuredWork.cover.hasWebpVariants %}
+          <picture><source type="image/webp" srcset="{{ featuredWork.cover.webpSrcset }}" sizes="(max-width: 760px) 100vw, 42vw">
+        {% endif %}
+        <img src="{{ featuredWork.cover.path }}" alt="{{ featuredWork.cover.alt }}"{% if featuredWork.cover.hasDimensions %} width="{{ featuredWork.cover.width }}" height="{{ featuredWork.cover.height }}"{% endif %} decoding="async">
+        {% if featuredWork.cover.hasWebpVariants %}</picture>{% endif %}
+      {% else %}
+        <span data-bocchi-content-title>{{ featuredWork.title }}</span>
+      {% endif %}
     </a>
   </article>
 </section>
@@ -32,6 +40,13 @@
   <div class="proj-grid">
     {% for item in workItems %}
     <article class="proj-card"{% if item.hasLanguageVariants %} data-bocchi-content-variants="{{ item.languageVariantsJson }}"{% endif %}>
+      {% if item.hasCover %}
+      <div class="proj-card__cover">
+        {% if item.cover.hasWebpVariants %}<picture><source type="image/webp" srcset="{{ item.cover.webpSrcset }}" sizes="(max-width: 760px) 100vw, 50vw">{% endif %}
+        <img src="{{ item.cover.path }}" alt="{{ item.cover.alt }}"{% if item.cover.hasDimensions %} width="{{ item.cover.width }}" height="{{ item.cover.height }}"{% endif %} loading="lazy" decoding="async">
+        {% if item.cover.hasWebpVariants %}</picture>{% endif %}
+      </div>
+      {% endif %}
       <div class="head"><h3><a href="{{ item.url }}" data-bocchi-content-title>{{ item.title }}</a></h3><span class="fig-num">{{ forloop.index }}</span></div>
       <p class="desc" data-bocchi-content-summary>{{ item.summary }}</p>
       {% if item.hasStack %}<div class="stack">{% for tag in item.stack %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}
